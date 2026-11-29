@@ -127,7 +127,7 @@ To try a release-speed build without replacing your Orbit:
 bun run install:macos:dev
 ```
 
-It builds with `ORBIT_DEV_MODE=1` and installs `/Applications/Orbit Dev.app` (identifier `com.orbit.launcher.dev`) next to `Orbit.app`. Dev mode wears the DEV MODE app icons (as `tauri:dev` does; Classic with a DEV MODE ribbon by default) and never updates itself. It uses the same library and data in `~/Library/Application Support/Orbit/`, which the script never touches. Quit Orbit Dev before reinstalling; `ORBIT_DEV_INSTALL_DIR` installs somewhere else. It builds into the same folder as `release:macos` and removes its own bundle from there once installed; `release:macos` only ever packages the production `Orbit.app` and this version's DMG, picked by name from `tauri.conf.json` (`scripts/release-bundle.mjs`).
+It builds with `ORBIT_DEV_MODE=1` and installs `/Applications/Orbit Dev.app` (identifier `com.orbit.launcher.dev`) next to `Orbit.app`. Dev mode wears the DEV MODE app icons (as `tauri:dev` does; Classic with a DEV MODE ribbon by default) and never updates itself. It uses the same library and data in `~/Library/Application Support/Orbit/`, which the script never touches. Quit Orbit Dev before reinstalling; `ORBIT_DEV_INSTALL_DIR` installs somewhere else. It builds into the same folder as `release:macos` and removes its own bundle from there once installed; `release:macos` only ever packages the production `Orbit.app` and this version's DMG, picked by name from `tauri.conf.json` (`scripts/release/release-bundle.mjs`).
 
 ### Publishing a release
 
@@ -163,7 +163,7 @@ git tag -a v2.6.1 -m "Orbit 2.6.1" && git push origin v2.6.1   # CircleCI publis
 To publish from a Mac instead (CircleCI down or out of minutes), run
 `bun run release:macos -- --publish` after pushing the tag.
 
-The script refuses a build that links a library outside macOS (`scripts/check-linkage.mjs`):
+The script refuses a build that links a library outside macOS (`scripts/release/check-linkage.mjs`):
 the Macs Orbit runs on have no Homebrew. `--publish` builds and signs the release, verifies the update's signature against the
 public key in `tauri.conf.json`, writes `latest.json`, uploads everything to a draft
 release `v2.6.1`, then publishes it as latest. Installed Orbits read

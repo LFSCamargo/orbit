@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const ROOT = join(__dirname, '..')
+const ROOT = join(__dirname, '..', '..')
 const OUT_DIR = join(ROOT, 'apps/desktop/src-tauri/assets/bundled-themes')
 
 const API_KEY = process.env.STEAMGRIDDB_API_KEY?.trim()
@@ -157,10 +157,14 @@ async function main() {
     console.log(`[themes] ${theme.id}: ${bundled.logo}, ${bundled.hero}`)
   }
 
-  execFileSync(process.execPath, [join(ROOT, 'scripts/optimize-theme-artwork.mjs')], {
-    cwd: ROOT,
-    stdio: 'inherit',
-  })
+  execFileSync(
+    process.execPath,
+    [join(ROOT, 'scripts/themes/optimize-theme-artwork.mjs')],
+    {
+      cwd: ROOT,
+      stdio: 'inherit',
+    },
+  )
 }
 
 main().catch((error) => {

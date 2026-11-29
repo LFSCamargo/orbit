@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Local security gate: secrets (gitleaks), static analysis (OpenGrep, or
 # Semgrep when OpenGrep is not installed) and dependency advisories (bun audit).
-# Usage: scripts/security-scan.sh [all|secrets|staged|sast|audit]
+# Usage: scripts/security/security-scan.sh [all|secrets|staged|sast|audit]
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 need() {
   if ! command -v "$1" >/dev/null 2>&1; then

@@ -66,7 +66,7 @@ browser development and builds; Tauri prefers WebP, with PNG/JPG support for old
 Theme cards show local artwork before selection. No key or network is needed to
 display bundled themes. To refresh artwork, configure the ignored root `.env`
 with `STEAMGRIDDB_API_KEY` and run
-`node --env-file=.env scripts/bundle-theme-artwork.mjs`.
+`node --env-file=.env scripts/themes/bundle-theme-artwork.mjs`.
 
 Theme card previews use fixed frames with cropped backgrounds and contained logos.
 Desktop preparation uses a Rust GPU worker with CPU fallback and disk caching.

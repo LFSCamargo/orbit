@@ -21,20 +21,20 @@ Apps never import from each other.
 
 Desktop paths are relative to `apps/desktop/`.
 
-| Path                    | Role                                                                                    |
-| ----------------------- | --------------------------------------------------------------------------------------- |
-| `src/app`               | App shell, providers, screen routing only                                               |
-| `src/modules/<name>`    | Route-level pages with colocated `components/` and `hooks/`                             |
-| `src/components/<area>` | Reusable cross-module UI, one component per file                                        |
-| `src/controllers`       | Gamepad and spatial focus, one concern per file                                         |
-| `src/hooks`, `stores`   | One hook per file; one Zustand store per `*.store.ts`                                   |
-| `src/themes`            | Built-in theme shells, catalog, studio                                                  |
-| `src/lib`               | Pure helpers, Tauri wrappers, formatters                                                |
-| `src-tauri/src`         | `commands/`, `database/`, `models/`, `modules/<domain>/` (ports + adapters), `utils/`   |
-| `e2e/`                  | Playwright specs                                                                        |
-| `apps/landing/src`      | `app/` routes, `components/<area>/` one per file, `lib/` release parsing + GitHub fetch |
-| `scripts/` (root)       | Release, version sync, cleanup, agent skill sync                                        |
-| `docs/` (root)          | Design, Tauri, frontend, UI, theme, and landing docs                                    |
+| Path                    | Role                                                                                                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `src/app`               | App shell, providers, screen routing only                                                                              |
+| `src/modules/<name>`    | Route-level pages with colocated `components/` and `hooks/`                                                            |
+| `src/components/<area>` | Reusable cross-module UI, one component per file                                                                       |
+| `src/controllers`       | Gamepad and spatial focus, one concern per file                                                                        |
+| `src/hooks`, `stores`   | One hook per file; one Zustand store per `*.store.ts`                                                                  |
+| `src/themes`            | Built-in theme shells, catalog, studio                                                                                 |
+| `src/lib`               | Pure helpers, Tauri wrappers, formatters                                                                               |
+| `src-tauri/src`         | `commands/`, `database/`, `models/`, `modules/<domain>/` (ports + adapters), `utils/`                                  |
+| `e2e/`                  | Playwright specs                                                                                                       |
+| `apps/landing/src`      | `app/` routes, `components/<area>/` one per file, `lib/` release parsing + GitHub fetch                                |
+| `scripts/` (root)       | Tooling, one folder per purpose: `release/`, `versioning/`, `themes/`, `runtimes/`, `security/`, `agents/`, `cleanup/` |
+| `docs/` (root)          | Design, Tauri, frontend, UI, theme, and landing docs                                                                   |
 
 Detailed rules: `.cursor/rules/spaghetti-checker.mdc`, `.cursor/rules/project-overview.mdc`, `.cursor/rules/preserve-user-data.mdc`.
 
@@ -66,6 +66,7 @@ bun run typecheck           # both apps
 bun run test:unit           # Vitest, both apps
 bun run test:rust           # apps/desktop/src-tauri changes
 bun run test:e2e            # desktop navigation, themes, imports, UI flows
+bun run test:scripts        # node --test scripts/ (release, versioning, theme tooling)
 bun run build               # desktop + landing
 bunx nx run <app>:<target>  # one app, e.g. landing:build
 bun run tauri:build         # release changes

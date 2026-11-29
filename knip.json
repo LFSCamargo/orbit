@@ -3,7 +3,7 @@
   "ignoreBinaries": ["cwebp", "otool"],
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.mjs", "scripts/__tests__/*.test.mjs"],
+      "entry": ["scripts/*/*.mjs", "scripts/*/__tests__/*.test.mjs"],
       "project": ["scripts/**/*.mjs"]
     },
     "apps/desktop": {

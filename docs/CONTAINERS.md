@@ -57,7 +57,7 @@ a wipe, and is not a live `steam.exe` session.
 ## Wine
 
 CrossOver-class Wine (MSync + macdrv Metal views + D3DMetal) is required for
-GPTK titles. `scripts/wine/build.sh` builds it from the pinned CrossOver 26.3.0
+GPTK titles. `scripts/runtimes/wine/build.sh` builds it from the pinned CrossOver 26.3.0
 sources into `runtimes/components/orbit-wine/<version>/`; Play uses the newest
 one that passes `modules/compatibility/adapters/wine/wine_capabilities.rs`, and otherwise falls back to the
 Steam sign-in Wine. For D3DMetal Orbit exports GPTK's `libd3dshared.dylib` as
@@ -84,8 +84,8 @@ Wine's prefix update writes through them. GPTK packages remain user-imported.
 
 Orbit Wine is published as GitHub releases of this repository, tagged
 `orbit-wine-v<version>` and never marked latest. It is built locally on a Mac
-with `scripts/wine/build.sh`, packaged with `scripts/wine/package.sh` and published with
-`gh release` (see `scripts/wine/README.md`):
+with `scripts/runtimes/wine/build.sh`, packaged with `scripts/runtimes/wine/package.sh` and published with
+`gh release` (see `scripts/runtimes/wine/README.md`):
 `orbit-wine-<version>.tar.zst` (`<version>/Orbit Wine.app`), the matching
 sources and patches (LGPL), and `orbit-wine.json` (version, url, size, SHA-256,
 sources). Onboarding's Setup installs it (`modules/compatibility/adapters/wine/orbit_wine.rs`): it reads
@@ -126,7 +126,7 @@ wineserver cannot host the next game. Installing a published build there
 prepares its base container and switches to it.
 
 A fix to Orbit's patches or bundled libraries ships as a new rebuild number in
-`scripts/wine/sources.json` (`release.version`). Re-uploading the same version
+`scripts/runtimes/wine/sources.json` (`release.version`). Re-uploading the same version
 reaches nobody: an install of an equal version is treated as already done.
 
 Orbit Wine is installed as `Orbit Wine.app` (games category) so macOS Game Mode
@@ -178,7 +178,7 @@ only passes a HID gamepad through when SDL is off, so a Wine built without SDL
 drops every generic Bluetooth or USB controller, and XInput (most Steam games)
 sees nothing. Steam Input cannot help: the container's Steam reads controllers
 through the same `winebus`. Orbit Wine is therefore built with SDL
-(`scripts/wine/build.sh`, SDL2 2.32.8 headers against the Gcenx bundle's
+(`scripts/runtimes/wine/build.sh`, SDL2 2.32.8 headers against the Gcenx bundle's
 x86_64 `libSDL2`). SDL maps each controller it knows to an XInput gamepad
 (`WINEXINPUT\...&IG_00`) and the raw HID copy is suppressed, so one
 controller shows up once.
@@ -195,7 +195,7 @@ game gets it through the **pad bridge**: Orbit writes the pad into a 64-byte
 shared file (`runtimes/controllers/pad-0`, named to Wine as
 `ORBIT_PAD_BRIDGE` by `modules/compatibility/adapters/wine/controllers.rs`; layout in
 `platform/macos/pad_bridge.rs`), and Orbit Wine's SDL
-(`scripts/wine/build-sdl2.sh`, `scripts/wine/patches/sdl2`, no libusb) shows
+(`scripts/runtimes/wine/build-sdl2.sh`, `scripts/runtimes/wine/patches/sdl2`, no libusb) shows
 winebus an SDL virtual Xbox 360 gamepad (`045E:028E`) while the file says
 connected, so the game sees `WINEXINPUT\...&IG_00` as for a Bluetooth pad.
 Orbit connects it only while a game plays, so a resident Steam between games
@@ -242,7 +242,7 @@ build drops controllers.
 Wine's shared-mode audio buffer is 3 periods (30 ms). Under Rosetta a game's
 audio thread often misses a 10 ms deadline, the buffer runs dry, and every
 game crackled and distorted. Orbit Wine's `mmdevapi`
-(`scripts/wine/patches/0003-mmdevapi-orbit-audio-buffer.patch`) raises the
+(`scripts/runtimes/wine/patches/0003-mmdevapi-orbit-audio-buffer.patch`) raises the
 smallest shared-mode buffer to `ORBIT_AUDIO_BUFFER_MS` (clamped to 10..500;
 unset keeps Wine's), and every container process gets 60
 (`modules/compatibility/adapters/wine/audio.rs`, about 30 ms more latency). A game's own value wins. To

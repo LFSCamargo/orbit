@@ -39,19 +39,27 @@ test('all bundled theme images are WebP and optimization retries preserve bytes'
   const sizes = await Promise.all(before.map(([file]) => stat(file)))
   // 13 themes × 4 WebPs currently occupy ~6.6 MiB; 8 MiB still fails if PNGs sneak back in.
   assert.ok(sizes.reduce((sum, file) => sum + file.size, 0) < 8 * 1024 * 1024)
-  const result = execFileSync(process.execPath, ['scripts/optimize-theme-artwork.mjs'], {
-    encoding: 'utf8',
-  })
+  const result = execFileSync(
+    process.execPath,
+    ['scripts/themes/optimize-theme-artwork.mjs'],
+    {
+      encoding: 'utf8',
+    },
+  )
   assert.match(result, /already optimized/i)
   assert.deepEqual((await inventory()).files, before)
 })
 
 test('bundling without an API key retains optimized offline images', async () => {
   const { files: before } = await inventory()
-  const result = execFileSync(process.execPath, ['scripts/bundle-theme-artwork.mjs'], {
-    encoding: 'utf8',
-    env: { ...process.env, STEAMGRIDDB_API_KEY: '' },
-  })
+  const result = execFileSync(
+    process.execPath,
+    ['scripts/themes/bundle-theme-artwork.mjs'],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, STEAMGRIDDB_API_KEY: '' },
+    },
+  )
   assert.match(result, /preserving existing artwork/i)
   assert.deepEqual((await inventory()).files, before)
 })

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Writes latest.json (Tauri updater manifest) for a signed Orbit build.
- * Usage: node scripts/updater-manifest.mjs --version 2.6.1 --arch aarch64 \
+ * Usage: node scripts/release/updater-manifest.mjs --version 2.6.1 --arch aarch64 \
  *   --archive release/2.6.1/Orbit-2.6.1-aarch64.app.tar.gz \
  *   --notes-file .github/release-notes/2.6.1.md --out release/2.6.1/latest.json
  * The signature is read from <archive>.sig. With --config (tauri.conf.json) the

@@ -29,7 +29,7 @@ bun run monopipeline bump patch
 
 ### Fixed
 
-- `bun run release:macos` packaged `Orbit Dev.app` when a dev build had been made: it took the first app in the build folder. It now picks `Orbit.app` and this version's DMG by name (`scripts/release-bundle.mjs`), and `install:macos:dev` cleans its bundle out of that folder.
+- `bun run release:macos` packaged `Orbit Dev.app` when a dev build had been made: it took the first app in the build folder. It now picks `Orbit.app` and this version's DMG by name (`scripts/release/release-bundle.mjs`), and `install:macos:dev` cleans its bundle out of that folder.
 
 ## [2.6.2] - 2026-11-27
 

@@ -8,7 +8,7 @@
 # ~/Library/Application Support/Orbit/, which this script never touches.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 DESKTOP_DIR="$ROOT/apps/desktop"
@@ -20,7 +20,7 @@ FLAVOR_CONFIG='{"productName":"Orbit Dev","identifier":"com.orbit.launcher.dev",
 
 usage() {
   cat <<EOF
-Usage: scripts/install-macos-dev.sh
+Usage: scripts/release/install-macos-dev.sh
 
 Build Orbit in release mode with dev mode on (DEV MODE icons, no self-updates)
 and install it as $DEST. The production Orbit.app and
@@ -83,7 +83,7 @@ if [[ ! -d "$APP_SRC" ]]; then
 fi
 
 echo "==> Linked libraries"
-node "$ROOT/scripts/check-linkage.mjs" "$APP_SRC/Contents/MacOS/Orbit"
+node "$ROOT/scripts/release/check-linkage.mjs" "$APP_SRC/Contents/MacOS/Orbit"
 
 echo "==> Installing $APP_NAME"
 mkdir -p "$DEST_DIR"

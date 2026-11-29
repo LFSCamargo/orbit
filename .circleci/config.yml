@@ -2,7 +2,7 @@
 #
 # Only a pushed release tag (v<version>) runs here: the job builds Orbit, signs
 # the in-app update, verifies the signature against tauri.conf.json and
-# publishes the GitHub release as latest (scripts/release-macos.sh --publish).
+# publishes the GitHub release as latest (scripts/release/release-macos.sh --publish).
 # Commits are not built: the free plan's macOS minutes (~150 a month) cover
 # releases, so the local gates in AGENTS.md run before tagging.
 #
@@ -54,7 +54,7 @@ jobs:
           name: Release
           no_output_timeout: 40m
           # Rust tests run locally before tagging; the minutes go to the build.
-          command: scripts/release-macos.sh --publish --skip-tests
+          command: scripts/release/release-macos.sh --publish --skip-tests
       - save_cache:
           key: cargo-v1-{{ checksum "apps/desktop/src-tauri/Cargo.lock" }}
           paths:

@@ -3,8 +3,8 @@
  * Orbit release pipeline — bump versions and scaffold CHANGELOG + GitHub release notes.
  *
  * Usage:
- *   node scripts/monopipeline.mjs bump <patch|minor|major|version>
- *   node scripts/monopipeline.mjs release <patch|minor|major|version> [options]
+ *   node scripts/versioning/monopipeline.mjs bump <patch|minor|major|version>
+ *   node scripts/versioning/monopipeline.mjs release <patch|minor|major|version> [options]
  */
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,7 +20,7 @@ import {
   writeReleaseNotes,
 } from './lib/release.mjs'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 function usage(exitCode = 1) {
   console.log(`Usage:

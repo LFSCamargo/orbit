@@ -25,7 +25,7 @@ reusing a version would leave every existing install on the old build. Build
 and install locally:
 
 ```bash
-scripts/wine/build.sh
+scripts/runtimes/wine/build.sh
 ```
 
 It verifies the tarball, configures an x86_64 WoW64 build under Rosetta
@@ -62,12 +62,12 @@ it as a draft first, so Orbit never reads a manifest whose archive is still
 uploading, and never mark it latest:
 
 ```bash
-VERSION="$(node -p "require('./scripts/wine/sources.json').release.version")"
-scripts/wine/build.sh
-scripts/wine/package.sh "$HOME/Library/Application Support/Orbit/runtimes/components/orbit-wine/$VERSION" release/orbit-wine
+VERSION="$(node -p "require('./scripts/runtimes/wine/sources.json').release.version")"
+scripts/runtimes/wine/build.sh
+scripts/runtimes/wine/package.sh "$HOME/Library/Application Support/Orbit/runtimes/components/orbit-wine/$VERSION" release/orbit-wine
 gh release create "orbit-wine-v$VERSION" --draft --latest=false \
   --title "Orbit Wine $VERSION" \
-  --notes "Orbit Wine $VERSION, built from CodeWeavers' CrossOver sources with Orbit's patches (scripts/wine). LGPL-2.1-or-later: the matching sources are attached." \
+  --notes "Orbit Wine $VERSION, built from CodeWeavers' CrossOver sources with Orbit's patches (scripts/runtimes/wine). LGPL-2.1-or-later: the matching sources are attached." \
   release/orbit-wine/*
 gh release edit "orbit-wine-v$VERSION" --draft=false --latest=false
 ```

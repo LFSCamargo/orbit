@@ -51,7 +51,14 @@ orbit/
       src/components/      # layout/, home/, download/, install/
       src/lib/             # GitHub Releases fetch + parsing, formatters
       public/              # Logo, screenshots
-  scripts/                 # Release, version sync, cleanup, agent skill sync
+  scripts/                 # Repo tooling, one folder per purpose (see scripts/README.md):
+    release/               #   build, sign, check and publish macOS releases; install:macos:dev
+    versioning/            #   version bumps, CHANGELOG and release notes
+    themes/                #   bundled theme artwork
+    runtimes/              #   Orbit Wine build (wine/) and the GPTK check
+    security/              #   gitleaks, OpenGrep and dependency audits
+    agents/                #   agent skill sync
+    cleanup/               #   dev storage cleanup
   tools/                   # Research helpers (not shipped)
   docs/                    # Design & architecture docs
   .cursor/rules/           # Cursor agent rules
@@ -90,9 +97,9 @@ Root scripts (run from the repo root):
 | `dev:landing` | `nx run landing:dev` | Landing site on `http://localhost:3000` |
 | `tauri:dev` | `nx run desktop:tauri:dev` | Full desktop app in development |
 | `tauri:build` | `nx run desktop:tauri:build` | Release `.app` bundle |
-| `release:macos` | `bash scripts/release-macos.sh` | Build + package macOS artifacts to `release/<version>/` |
-| `install:macos:dev` | `bash scripts/install-macos-dev.sh` | Release build in dev mode (DEV MODE icons, no self-updates) installed as `/Applications/Orbit Dev.app` |
-| `monopipeline` | `node scripts/monopipeline.mjs` | Bump version and scaffold CHANGELOG + GitHub release notes |
+| `release:macos` | `bash scripts/release/release-macos.sh` | Build + package macOS artifacts to `release/<version>/` |
+| `install:macos:dev` | `bash scripts/release/install-macos-dev.sh` | Release build in dev mode (DEV MODE icons, no self-updates) installed as `/Applications/Orbit Dev.app` |
+| `monopipeline` | `node scripts/versioning/monopipeline.mjs` | Bump version and scaffold CHANGELOG + GitHub release notes |
 | `build` | `nx run-many -t build` | Desktop (typecheck + Vite) and landing (Next.js) builds |
 | `build:desktop` / `build:landing` | `nx run <app>:build` | Build one app |
 | `typecheck` | `nx run-many -t typecheck` | TypeScript for both apps |
@@ -103,8 +110,8 @@ Root scripts (run from the repo root):
 | `test:unit` | `nx run-many -t test:unit` | Vitest for both apps |
 | `test:e2e` | `nx run desktop:test:e2e` | Desktop Playwright E2E (builds desktop first) |
 | `test:e2e:ui` | `bun run --cwd apps/desktop test:e2e:ui` | Playwright UI mode |
-| `sync:skills` | `bash scripts/sync-agent-skills.sh` | Copy `.cursor/skills` to `.claude/skills` and `.opencode/skills` |
-| `check:skills` | `bash scripts/sync-agent-skills.sh --check` | Fail if agent skill copies drifted |
+| `sync:skills` | `bash scripts/agents/sync-agent-skills.sh` | Copy `.cursor/skills` to `.claude/skills` and `.opencode/skills` |
+| `check:skills` | `bash scripts/agents/sync-agent-skills.sh --check` | Fail if agent skill copies drifted |
 
 Typical dev loop:
 
@@ -199,7 +206,7 @@ Playwright config: `apps/desktop/playwright.config.ts`. Specs live in `apps/desk
 
 There are no GitHub Actions workflows (GitHub's macOS runners are paid). CircleCI
 (`.circleci/config.yml`) runs only Orbit releases: a pushed `v<version>` tag runs
-`scripts/release-macos.sh --publish` on an `m4pro.medium` Mac with the `orbit-release`
+`scripts/release/release-macos.sh --publish` on an `m4pro.medium` Mac with the `orbit-release`
 context (updater key and GitHub token). Its free plan's macOS minutes (~150 a month) cover
 releases, not every commit. Orbit Wine is still built and published from a Mac (see
 RUNNING.md, "Publishing a release"). The landing site deploys on Netlify.

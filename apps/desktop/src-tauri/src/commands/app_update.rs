@@ -1,5 +1,5 @@
 //! Orbit's own updates (Tauri updater). Releases carry `latest.json` and an
-//! `.app.tar.gz` signed with Orbit's updater key (`scripts/release-macos.sh`);
+//! `.app.tar.gz` signed with Orbit's updater key (`scripts/release/release-macos.sh`);
 //! the plugin checks the signature against the public key in
 //! `tauri.conf.json` before anything is installed. Nothing installs on its
 //! own: the launch dialog asks, and installing restarts Orbit.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the x86_64 SDL2 Orbit Wine's winebus uses to pass controllers to games,
-# with Orbit's pad bridge (scripts/wine/patches/sdl2): a pad Orbit reads
+# with Orbit's pad bridge (scripts/runtimes/wine/patches/sdl2): a pad Orbit reads
 # natively (XInput-only USB pads and 2.4 GHz dongles such as the 8BitDo
 # Ultimate 2C, which have no HID interface on macOS) reaches winebus as an SDL
 # virtual Xbox 360 gamepad through the file named by ORBIT_PAD_BRIDGE
@@ -16,8 +16,8 @@
 # runs configure's test programs).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SOURCES="$ROOT/scripts/wine/sources.json"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+SOURCES="$ROOT/scripts/runtimes/wine/sources.json"
 read_source() { node -p "require('$SOURCES').$1"; }
 SDL_VERSION="$(read_source sdl2.version)"
 SDL_URL="$(read_source sdl2.url)"
@@ -50,7 +50,7 @@ fetch "$SDL_URL" "$SDL_SHA256" "$WORK/SDL2-$SDL_VERSION.tar.gz"
 
 rm -rf "$WORK/src/SDL2-$SDL_VERSION" "$WORK/install"
 tar -xzf "$WORK/SDL2-$SDL_VERSION.tar.gz" -C "$WORK/src"
-for patch_file in "$ROOT"/scripts/wine/patches/sdl2/*.patch; do
+for patch_file in "$ROOT"/scripts/runtimes/wine/patches/sdl2/*.patch; do
   patch -d "$WORK/src/SDL2-$SDL_VERSION" -p1 -s <"$patch_file"
 done
 mkdir -p "$WORK/src/SDL2-$SDL_VERSION/build"

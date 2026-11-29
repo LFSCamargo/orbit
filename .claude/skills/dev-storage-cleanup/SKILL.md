@@ -38,7 +38,7 @@ separate from Orbit.
 
 ```bash
 bun run clean:report
-# or: node scripts/cleanup-dev-storage.mjs
+# or: node scripts/cleanup/cleanup-dev-storage.mjs
 ```
 
 Summarize findings for the user: highlight `apps/desktop/src-tauri/target/` first.
@@ -94,4 +94,4 @@ sqlite3 ~/Library/Application\ Support/Orbit/orbit.sqlite3 'PRAGMA wal_checkpoin
 ## See also
 
 - [RUNNING.md](../../RUNNING.md) — Troubleshooting → Disk usage
-- [scripts/cleanup-dev-storage.mjs](../../scripts/cleanup-dev-storage.mjs)
+- [scripts/cleanup/cleanup-dev-storage.mjs](../../../scripts/cleanup/cleanup-dev-storage.mjs)

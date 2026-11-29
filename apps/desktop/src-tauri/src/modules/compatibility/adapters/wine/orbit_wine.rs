@@ -1,4 +1,4 @@
-//! Orbit Wine distribution: the CrossOver-class build from `scripts/wine/build.sh`,
+//! Orbit Wine distribution: the CrossOver-class build from `scripts/runtimes/wine/build.sh`,
 //! published on the Orbit repo's GitHub releases (tag `orbit-wine-v<version>`,
 //! never marked latest so app updates are unaffected).
 //!
@@ -397,7 +397,7 @@ fn unpack(archive: &Path, url: &str, destination: &Path) -> Result<()> {
 }
 
 /// Registers the app bundle with LaunchServices so macOS classifies its games
-/// for Game Mode, as `scripts/wine/build.sh` does. Best effort.
+/// for Game Mode, as `scripts/runtimes/wine/build.sh` does. Best effort.
 fn register_bundle(app: &Path) {
     #[cfg(target_os = "macos")]
     {
@@ -637,7 +637,7 @@ mod tests {
     }
 
     /// `ORBIT_WINE_ARCHIVE=<dir>/orbit-wine-<v>.tar.zst cargo test -- --ignored
-    /// packaged_orbit_wine`: a `scripts/wine/package.sh` archive unpacks with
+    /// packaged_orbit_wine`: a `scripts/runtimes/wine/package.sh` archive unpacks with
     /// Orbit's extractor into a Wine that passes Play's probe.
     #[test]
     #[ignore = "needs a packaged Orbit Wine archive"]

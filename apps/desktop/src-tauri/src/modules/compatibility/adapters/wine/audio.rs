@@ -3,7 +3,7 @@
 //! Wine's shared-mode audio buffer is 3 periods (30 ms). Under Rosetta a
 //! game's audio thread often misses one 10 ms deadline, the buffer runs dry and
 //! the game crackles and distorts. Orbit Wine's `mmdevapi`
-//! (`scripts/wine/patches/0003-mmdevapi-orbit-audio-buffer.patch`) raises the
+//! (`scripts/runtimes/wine/patches/0003-mmdevapi-orbit-audio-buffer.patch`) raises the
 //! smallest shared-mode buffer to `ORBIT_AUDIO_BUFFER_MS`. A game's own value
 //! wins; other Wines ignore it.
 

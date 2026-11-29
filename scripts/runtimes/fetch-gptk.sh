@@ -2,14 +2,14 @@
 # Fetch a pinned Apple GPTK package mirror and verify its exact size and SHA-256.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PACKAGE_ID="${1:-}"
 OUTPUT_DIR="${2:-$ROOT/release/gptk}"
 MANIFEST="$ROOT/runtime-packages/gptk/manifest.json"
 BASE_URL="${ORBIT_GPTK_BASE_URL:-$(node -p "JSON.parse(require('fs').readFileSync('$MANIFEST','utf8')).baseUrl")}"
 
 if [[ -z "$PACKAGE_ID" ]]; then
-  echo "Usage: scripts/fetch-gptk.sh <package-id> [output-directory]" >&2
+  echo "Usage: scripts/runtimes/fetch-gptk.sh <package-id> [output-directory]" >&2
   echo "Available package IDs:" >&2
   node -e "for (const p of JSON.parse(require('fs').readFileSync('$MANIFEST','utf8')).packages) console.log('  '+p.id+'  ('+p.kind+')')" >&2
   exit 2

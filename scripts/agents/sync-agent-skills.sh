@@ -2,7 +2,7 @@
 # Copy .cursor/skills to every other agent directory, or fail if a copy drifted.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="$ROOT/.cursor/skills"
 CHECK=0
 

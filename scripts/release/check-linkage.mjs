@@ -2,14 +2,14 @@
 /**
  * Fails when a macOS binary links a library outside macOS (Homebrew, a
  * toolchain), which the Macs Orbit runs on do not have.
- * Usage: node scripts/check-linkage.mjs <binary>
+ * Usage: node scripts/release/check-linkage.mjs <binary>
  */
 import { execFileSync } from 'node:child_process'
 import { foreignLibraries } from './lib/linkage.mjs'
 
 const binary = process.argv[2]
 if (!binary) {
-  console.error('Usage: node scripts/check-linkage.mjs <binary>')
+  console.error('Usage: node scripts/release/check-linkage.mjs <binary>')
   process.exit(1)
 }
 const foreign = foreignLibraries(

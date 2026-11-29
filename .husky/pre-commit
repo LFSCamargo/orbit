@@ -1,1 +1,1 @@
-bun run format:check && bun run typecheck && bash scripts/security-scan.sh staged
+bun run format:check && bun run typecheck && bash scripts/security/security-scan.sh staged

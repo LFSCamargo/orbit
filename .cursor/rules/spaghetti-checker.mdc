@@ -18,7 +18,7 @@ Orbit is an Nx + bun run workspaces monorepo. Each app owns its code; nothing im
 apps/
   desktop/               # Tauri desktop app (@orbit/desktop, Nx project `desktop`)
   landing/               # Next.js landing site (@orbit/landing, Nx project `landing`)
-scripts/                 # repo tooling (release, version sync, cleanup, agent skills)
+scripts/                 # repo tooling, one folder per purpose (release/, versioning/, themes/, runtimes/, security/, agents/, cleanup/)
 docs/                    # design + architecture docs
 ```
 

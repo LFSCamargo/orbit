@@ -114,7 +114,7 @@ release (built locally, see RUNNING.md "Publishing a release") is all it takes t
 - If GitHub is unreachable or rate-limited, pages show a fallback that links to GitHub Releases.
 - Release notes are rendered from markdown with `react-markdown` (raw HTML is never rendered).
 
-Asset names come from `scripts/release-macos.sh` (`Orbit-<version>-<arch>.dmg`,
+Asset names come from `scripts/release/release-macos.sh` (`Orbit-<version>-<arch>.dmg`,
 `Orbit-<version>-<arch>.app.tar.gz`, `SHA256SUMS.txt`). The in-app update files on the
 same release (`*.app.tar.gz.sig`, `latest.json`) are not downloads and are ignored. Renaming artifacts there requires
 updating `classifyAsset` and its tests.

@@ -166,7 +166,7 @@ authenticated download, so they are never in any public release feed. Instead,
 
 Orbit modifies nothing inside Apple's DMG and never uploads or mirrors it. The
 `runtime-packages/gptk/` manifest is used only for digest pinning and the
-`scripts/fetch-gptk.sh` helper remains available for local integrity checks.
+`scripts/runtimes/fetch-gptk.sh` helper remains available for local integrity checks.
 
 ## Online component catalog
 
@@ -185,7 +185,7 @@ installed beside DXVK's (DXVK keeps `dxgi`). zink (OpenGL over Vulkan) has no
 single public macOS build feed: its catalog row is import-only, filled by
 a manual path registration.
 
-The older `runtime-packages/gptk/` mirror files and `scripts/fetch-gptk.sh` are
+The older `runtime-packages/gptk/` mirror files and `scripts/runtimes/fetch-gptk.sh` are
 no longer surfaced in the main catalog; they remain in the repository for
 reference and licensing preservation only.
 

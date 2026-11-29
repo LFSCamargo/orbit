@@ -15,7 +15,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Orbit Wine's bundle identifier (`scripts/wine/Info.plist`), which names
+/// Orbit Wine's bundle identifier (`scripts/runtimes/wine/Info.plist`), which names
 /// Metal's cache for every process it starts.
 const WINE_BUNDLE_ID: &str = "com.orbit.wine";
 /// Most bytes read per launch.

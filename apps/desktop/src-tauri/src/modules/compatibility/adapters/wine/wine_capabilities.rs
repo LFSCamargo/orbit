@@ -53,7 +53,7 @@ pub fn container_sync_env(wine: &Path) -> [(&'static str, &'static str); 2] {
 }
 
 /// Orbit Wine builds live here, one folder per version. Each is a games-category
-/// app bundle so macOS Game Mode boosts the game (scripts/wine/build.sh).
+/// app bundle so macOS Game Mode boosts the game (scripts/runtimes/wine/build.sh).
 pub const ORBIT_WINE_DIR: &str = "components/orbit-wine";
 const BUNDLED_LOADER: &str = "Orbit Wine.app/Contents/MacOS/wine";
 

@@ -49,7 +49,7 @@ pub(crate) fn is_wine_builtin(path: &Path) -> bool {
 
 /// Builtin translation DLLs must be found before Wine's own `dxgi`/`d3d1x`, or
 /// the game silently runs on wined3d. WINEDLLPATH is searched after Wine's
-/// builtins; Orbit Wine searches this variable first (scripts/wine/patches).
+/// builtins; Orbit Wine searches this variable first (scripts/runtimes/wine/patches).
 pub(crate) fn ahead_of_wine_builtins(libraries: &Path) -> BTreeMap<String, String> {
     BTreeMap::from([(
         "WINEDLLPATH_PREPEND".into(),

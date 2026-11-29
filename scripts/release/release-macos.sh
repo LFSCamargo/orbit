@@ -5,7 +5,7 @@
 # Orbits verify them with the public key in tauri.conf.json.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 ARCH=""
@@ -19,7 +19,7 @@ CONFIG="$ROOT/apps/desktop/src-tauri/tauri.conf.json"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/release-macos.sh [options]
+Usage: scripts/release/release-macos.sh [options]
 
 Build macOS release binaries with Tauri, sign the in-app update, and copy
 artifacts to release/<version>/.
@@ -49,12 +49,12 @@ itself, as CI passes it) overrides the file. The signed archive is verified
 against tauri.conf.json's pubkey before anything is written or published.
 
 Examples:
-  scripts/release-macos.sh
-  scripts/release-macos.sh --arch universal
-  scripts/release-macos.sh --arch aarch64 --skip-tests
-  scripts/release-macos.sh --install
-  scripts/release-macos.sh --init-key
-  scripts/release-macos.sh --publish
+  scripts/release/release-macos.sh
+  scripts/release/release-macos.sh --arch universal
+  scripts/release/release-macos.sh --arch aarch64 --skip-tests
+  scripts/release/release-macos.sh --install
+  scripts/release/release-macos.sh --init-key
+  scripts/release/release-macos.sh --publish
 EOF
 }
 
@@ -201,13 +201,13 @@ init_key() {
 
 check_updater_key() {
   if [[ -z "$(config_pubkey)" ]]; then
-    echo "error: tauri.conf.json has no updater pubkey. Run: scripts/release-macos.sh --init-key" >&2
+    echo "error: tauri.conf.json has no updater pubkey. Run: scripts/release/release-macos.sh --init-key" >&2
     exit 1
   fi
   # CI passes the key itself in TAURI_SIGNING_PRIVATE_KEY; a Mac reads the file.
   if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
     if [[ ! -f "$KEY_PATH" ]]; then
-      echo "error: no updater key at $KEY_PATH. Run: scripts/release-macos.sh --init-key" >&2
+      echo "error: no updater key at $KEY_PATH. Run: scripts/release/release-macos.sh --init-key" >&2
       exit 1
     fi
     TAURI_SIGNING_PRIVATE_KEY="$(cat "$KEY_PATH")"
@@ -322,7 +322,7 @@ while IFS='=' read -r key value; do
     updater) BUNDLE_UPDATER="$value" ;;
     dmg) BUNDLE_DMG="$value" ;;
   esac
-done < <(node "$ROOT/scripts/release-bundle.mjs" "$BUNDLE_DIR" "$CONFIG")
+done < <(node "$ROOT/scripts/release/release-bundle.mjs" "$BUNDLE_DIR" "$CONFIG")
 
 APP_SRC="$BUNDLE_DIR/macos/$BUNDLE_APP"
 if [[ -z "$BUNDLE_APP" || ! -d "$APP_SRC" ]]; then
@@ -333,7 +333,7 @@ fi
 APP_BASENAME="$(basename "$APP_SRC" .app)"
 
 echo "==> Linked libraries"
-node "$ROOT/scripts/check-linkage.mjs" "$APP_SRC/Contents/MacOS/$BUNDLE_BINARY"
+node "$ROOT/scripts/release/check-linkage.mjs" "$APP_SRC/Contents/MacOS/$BUNDLE_BINARY"
 
 APP_ARCHIVE="$OUT_DIR/${APP_BASENAME}-${VERSION}-${LABEL}.app.tar.gz"
 UPDATER_ARCHIVE="$BUNDLE_DIR/macos/$BUNDLE_UPDATER"
@@ -359,7 +359,7 @@ else
 fi
 # Verified against tauri.conf.json first: a release signed with another key
 # would be rejected by every installed Orbit.
-node "$ROOT/scripts/updater-manifest.mjs" --version "$VERSION" --arch "$LABEL" \
+node "$ROOT/scripts/release/updater-manifest.mjs" --version "$VERSION" --arch "$LABEL" \
   --archive "$APP_ARCHIVE" --config "$CONFIG" --out "$OUT_DIR/latest.json" "${NOTES_ARGS[@]+"${NOTES_ARGS[@]}"}"
 
 DMG_COUNT=0

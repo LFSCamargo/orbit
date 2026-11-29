@@ -6,8 +6,8 @@
 # (including libSDL2, which winebus uses to pass controllers to games).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SOURCES="$ROOT/scripts/wine/sources.json"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+SOURCES="$ROOT/scripts/runtimes/wine/sources.json"
 # The Orbit Wine version (CrossOver version plus Orbit's rebuild number)
 # names the component folder; the CrossOver version names the source tarball.
 VERSION="$(node -p "require('$SOURCES').release.version")"
@@ -65,7 +65,7 @@ if [[ ! -d "$WORK/src/sources/wine" ]]; then
   tar -xzf "$TARBALL" -C "$WORK/src" sources/wine
 fi
 # Orbit patches on top of CrossOver (see patches/). Already-applied ones are skipped.
-for patch_file in "$ROOT"/scripts/wine/patches/*.patch; do
+for patch_file in "$ROOT"/scripts/runtimes/wine/patches/*.patch; do
   if patch -d "$WORK/src/sources/wine" -p1 -R -s -f --dry-run < "$patch_file" >/dev/null 2>&1; then
     continue
   fi
@@ -132,12 +132,12 @@ mkdir -p "$CONTENTS/MacOS"
 cp -a "$WORK/install/lib" "$WORK/install/share" "$CONTENTS/"
 cp -a "$WORK/deps/lib/." "$CONTENTS/lib/"
 # SDL2 with Orbit's pad bridge, so pads Orbit reads natively reach games.
-bash "$ROOT/scripts/wine/build-sdl2.sh" --into "$CONTENTS/lib"
+bash "$ROOT/scripts/runtimes/wine/build-sdl2.sh" --into "$CONTENTS/lib"
 cp -p "$UNIX_DIR/wine" "$CONTENTS/MacOS/wine"
 cp -p "$WORK/install/bin/wineserver" "$CONTENTS/MacOS/wineserver"
 ln -s ../lib/wine/x86_64-unix/ntdll.so "$CONTENTS/MacOS/ntdll.so"
 ln -s MacOS "$CONTENTS/bin"
-sed "s/@VERSION@/$VERSION/" "$ROOT/scripts/wine/Info.plist" > "$CONTENTS/Info.plist"
+sed "s/@VERSION@/$VERSION/" "$ROOT/scripts/runtimes/wine/Info.plist" > "$CONTENTS/Info.plist"
 # Wine Mono and Gecko in share/wine, so a new or updated prefix never waits
 # on an install prompt nobody can see.
 mkdir -p "$CONTENTS/share/wine/mono" "$CONTENTS/share/wine/gecko"

@@ -28,7 +28,7 @@ pub const CONFIG_VAR: &str = "SDL_GAMECONTROLLERCONFIG";
 pub const NO_CONTROLLERS_DLL: &str = "winebus.sys=d";
 
 /// The file Orbit Wine's SDL reads a pad from that Orbit reads natively
-/// (`platform/macos/pad_bridge.rs`, `scripts/wine/patches/sdl2`): XInput-only
+/// (`platform/macos/pad_bridge.rs`, `scripts/runtimes/wine/patches/sdl2`): XInput-only
 /// USB pads and 2.4 GHz dongles, which Wine never gets USB access to.
 pub const BRIDGE_VAR: &str = "ORBIT_PAD_BRIDGE";
 

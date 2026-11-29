@@ -19,8 +19,8 @@ commercial distribution.
 From the repository root:
 
 ```bash
-scripts/fetch-gptk.sh 4.0-beta-3-evaluation
-scripts/fetch-gptk.sh 3.0-evaluation /path/to/output
+scripts/runtimes/fetch-gptk.sh 4.0-beta-3-evaluation
+scripts/runtimes/fetch-gptk.sh 3.0-evaluation /path/to/output
 ```
 
 The script downloads from the `baseUrl` in `manifest.json`, rejects size or
@@ -32,5 +32,5 @@ For a local integrity test without network access:
 
 ```bash
 ORBIT_GPTK_BASE_URL="file://$PWD/runtime-packages/gptk" \
-  scripts/fetch-gptk.sh 4.0-beta-3-evaluation /tmp/orbit-gptk-test
+  scripts/runtimes/fetch-gptk.sh 4.0-beta-3-evaluation /tmp/orbit-gptk-test
 ```

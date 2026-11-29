@@ -176,7 +176,7 @@ apps/desktop/src/             React frontend (modules, components, controllers, 
 apps/desktop/src-tauri/src/   Rust backend (commands, database, importers, launching, runtimes, services)
 apps/desktop/e2e/             Playwright specs
 apps/landing/src/             Next.js landing site (home, install, download, docs)
-scripts/                      Release, version sync, theme bundling, cleanup, skill sync
+scripts/                      Repo tooling by purpose: release, versioning, themes, runtimes, security, agents, cleanup
 docs/                         Architecture, runtime, Steam, cloud, UI, and theme docs
 ```
 

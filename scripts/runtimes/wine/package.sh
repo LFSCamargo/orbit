@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Packages a built Orbit Wine (scripts/wine/build.sh) for a GitHub release that
+# Packages a built Orbit Wine (scripts/runtimes/wine/build.sh) for a GitHub release that
 # Orbit's onboarding installs from (runtimes/orbit_wine.rs):
 #   orbit-wine-<version>.tar.zst         <version>/Orbit Wine.app
 #   orbit-wine-sources-<version>.tar.gz  Orbit's patches and pinned sources (LGPL)
 #   orbit-wine.json                      version, url, size, sha256, sourcesUrl
-# Usage: scripts/wine/package.sh <built version dir> <output dir>
+# Usage: scripts/runtimes/wine/package.sh <built version dir> <output dir>
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 BUILT="${1:?built Orbit Wine version directory}"
 OUT="${2:?output directory}"
 REPOSITORY="LFSCamargo/orbit"
@@ -29,7 +29,7 @@ mkdir -p "$OUT"
 COPYFILE_DISABLE=1 tar -C "$(dirname "$BUILT")" --uid 0 --gid 0 \
   --no-mac-metadata --no-xattrs --no-acls -cf - "$VERSION" |
   zstd -19 -T0 -q -o "$OUT/$ARCHIVE" --force
-COPYFILE_DISABLE=1 tar -C "$ROOT/scripts/wine" --no-mac-metadata -czf "$OUT/$SOURCES" sources.json patches README.md build.sh build-sdl2.sh Info.plist
+COPYFILE_DISABLE=1 tar -C "$ROOT/scripts/runtimes/wine" --no-mac-metadata -czf "$OUT/$SOURCES" sources.json patches README.md build.sh build-sdl2.sh Info.plist
 
 SIZE="$(stat -f %z "$OUT/$ARCHIVE")"
 SHA256="$(shasum -a 256 "$OUT/$ARCHIVE" | cut -d' ' -f1)"

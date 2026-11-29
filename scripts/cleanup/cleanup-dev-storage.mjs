@@ -2,9 +2,9 @@
 /**
  * Report and reclaim dev storage used by Orbit (Rust target, build artifacts, test output).
  * Usage:
- *   node scripts/cleanup-dev-storage.mjs          # report only
- *   node scripts/cleanup-dev-storage.mjs --clean    # safe project cleanup
- *   node scripts/cleanup-dev-storage.mjs --deep     # + bun run cache + cargo cache prune
+ *   node scripts/cleanup/cleanup-dev-storage.mjs          # report only
+ *   node scripts/cleanup/cleanup-dev-storage.mjs --clean    # safe project cleanup
+ *   node scripts/cleanup/cleanup-dev-storage.mjs --deep     # + bun run cache + cargo cache prune
  */
 
 import { execSync } from 'node:child_process'
@@ -12,7 +12,7 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 
-const root = join(import.meta.dirname, '..')
+const root = join(import.meta.dirname, '..', '..')
 const args = new Set(process.argv.slice(2))
 const clean = args.has('--clean') || args.has('--deep')
 const deep = args.has('--deep')

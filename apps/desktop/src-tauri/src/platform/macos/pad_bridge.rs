@@ -2,7 +2,7 @@
 //! pads and 2.4 GHz dongles) reaches a Windows game without Wine touching USB.
 //! Orbit writes the pad into a 64-byte shared file
 //! (`runtimes::controllers::pad_bridge_path`); Orbit Wine's SDL
-//! (`scripts/wine/patches/sdl2`) maps it and shows winebus a virtual Xbox 360
+//! (`scripts/runtimes/wine/patches/sdl2`) maps it and shows winebus a virtual Xbox 360
 //! gamepad while `connected` is set, and writes rumble back.
 //!
 //! Layout, little endian, as 32-bit words: 0 magic, 1 version, 2 seq (odd

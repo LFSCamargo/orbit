@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const ASSETS = join(ROOT, 'apps/desktop/src-tauri/assets/bundled-themes')
 const OUTPUTS = ['logo.webp', 'hero.webp', 'preview-logo.webp', 'preview-hero.webp']
 const entries = (await readdir(ASSETS, { withFileTypes: true })).filter((entry) =>
