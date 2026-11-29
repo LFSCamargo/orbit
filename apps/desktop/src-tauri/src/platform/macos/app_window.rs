@@ -65,38 +65,64 @@ pub fn spawn_app_fullscreen_watcher(process_name: &str, placement: OrbitScreenPl
     });
 }
 
+const FULLSCREEN_APPLESCRIPT: &str = r#"on run argv
+  set targetProcess to item 1 of argv
+  set targetX to (item 2 of argv) as integer
+  set targetY to (item 3 of argv) as integer
+  set targetW to (item 4 of argv) as integer
+  set targetH to (item 5 of argv) as integer
+  tell application "System Events"
+    if not (exists process targetProcess) then error (targetProcess & " not running")
+    tell process targetProcess
+      set frontmost to true
+      repeat 20 times
+        if (count of windows) > 0 then exit repeat
+        delay 0.15
+      end repeat
+      if (count of windows) is 0 then error ("No " & targetProcess & " window")
+      set appWindow to window 1
+      set position of appWindow to {targetX, targetY}
+      set size of appWindow to {targetW, targetH}
+      delay 0.2
+      try
+        set value of attribute "AXFullScreen" of appWindow to true
+      on error
+        keystroke "f" using {command down, control down}
+      end try
+    end tell
+  end tell
+end run"#;
+
+fn valid_process_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 255
+        && !trimmed.chars().any(|c| c.is_control())
+}
+
+fn build_fullscreen_command(process_name: &str, placement: &OrbitScreenPlacement) -> Result<Command> {
+    if !valid_process_name(process_name) {
+        anyhow::bail!("Invalid process name for fullscreen watcher");
+    }
+    let (x, y) = placement.applescript_position();
+    let (width, height) = placement.applescript_size();
+    let mut cmd = Command::new("osascript");
+    cmd.arg("-e")
+        .arg(FULLSCREEN_APPLESCRIPT)
+        .arg("--")
+        .arg(process_name)
+        .arg(x.to_string())
+        .arg(y.to_string())
+        .arg(width.to_string())
+        .arg(height.to_string());
+    Ok(cmd)
+}
+
 fn apply_app_fullscreen_on_screen(
     process_name: &str,
     placement: &OrbitScreenPlacement,
 ) -> Result<()> {
-    let (x, y) = placement.applescript_position();
-    let (width, height) = placement.applescript_size();
-    let script = format!(
-        r#"tell application "System Events"
-  if not (exists process "{process_name}") then error "{process_name} not running"
-  tell process "{process_name}"
-    set frontmost to true
-    repeat 20 times
-      if (count of windows) > 0 then exit repeat
-      delay 0.15
-    end repeat
-    if (count of windows) is 0 then error "No {process_name} window"
-    set appWindow to window 1
-    set position of appWindow to {{{x}, {y}}}
-    set size of appWindow to {{{width}, {height}}}
-    delay 0.2
-    try
-      set value of attribute "AXFullScreen" of appWindow to true
-    on error
-      keystroke "f" using {{command down, control down}}
-    end try
-  end tell
-end tell"#
-    );
-
-    let output = Command::new("osascript")
-        .arg("-e")
-        .arg(script)
+    let output = build_fullscreen_command(process_name, placement)?
         .output()
         .with_context(|| format!("Failed to run {process_name} fullscreen AppleScript"))?;
 
@@ -123,5 +149,25 @@ mod tests {
         };
         assert_eq!(placement.applescript_position(), (0, 0));
         assert_eq!(placement.applescript_size(), (2560, 1440));
+    }
+
+    #[test]
+    fn passes_process_name_as_argv_never_interpolated_into_script() {
+        let placement = OrbitScreenPlacement {
+            x: 10,
+            y: 20,
+            width: 1920,
+            height: 1080,
+            scale_factor: 1.0,
+        };
+        let injected = r#"Game" & (do shell script "id") & ""#;
+        let cmd = build_fullscreen_command(injected, &placement).expect("builds command");
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[0], "-e");
+        assert!(!args[1].contains("do shell script"));
+        assert_eq!(args[2], "--");
+        assert_eq!(args[3], injected);
+        assert!(build_fullscreen_command("", &placement).is_err());
+        assert!(build_fullscreen_command("bad\nname", &placement).is_err());
     }
 }

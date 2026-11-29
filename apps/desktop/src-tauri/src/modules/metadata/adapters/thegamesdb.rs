@@ -234,7 +234,10 @@ async fn tgdb_get(url: &str) -> Result<serde_json::Value, String> {
             response.status()
         ));
     }
-    response.json().await.map_err(|err| err.to_string())
+    response
+        .json()
+        .await
+        .map_err(|err| err.without_url().to_string())
 }
 
 fn map_game(raw: TgdbGameRow) -> Option<TgdbGameDetails> {

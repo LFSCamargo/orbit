@@ -57,15 +57,80 @@ pub fn wrap(command: &Command) -> std::io::Result<Command> {
     Ok(wrapped)
 }
 
+const ALLOWED_TRAMPOLINE_PROGRAMS: &[&str] = &[
+    "wine",
+    "wine64",
+    "wine-preloader",
+    "wine64-preloader",
+    "wineserver",
+    "steam_osx",
+    "steamcmd",
+];
+
+fn is_allowed_trampoline_program(program: &std::path::Path) -> bool {
+    if !program.is_absolute()
+        || program
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    program
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| ALLOWED_TRAMPOLINE_PROGRAMS.contains(&name))
+}
+
+fn is_allowed_dyld_insert(value: &std::ffi::OsStr, allowed_root: Option<&std::path::Path>) -> bool {
+    let Some(root) = allowed_root else {
+        return true;
+    };
+    let Ok(canonical_root) = root.canonicalize() else {
+        return false;
+    };
+    let raw = value.to_string_lossy();
+    if raw.is_empty() {
+        return false;
+    }
+    raw.split(':').all(|entry| {
+        let path = std::path::Path::new(entry);
+        path.is_absolute()
+            && !path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e == "dylib")
+            && path
+                .canonicalize()
+                .ok()
+                .is_some_and(|canon| canon.starts_with(&canonical_root) && canon.is_file())
+    })
+}
+
 /// The game's environment: carried `DYLD_*` variables get their names back.
-/// Only `DYLD_*` names are restored from the carry prefix.
+/// Only `DYLD_*` names are restored from the carry prefix, and `DYLD_INSERT_LIBRARIES`
+/// is restricted to `.dylib` files under `allowed_dyld_root` when provided.
+#[cfg(test)]
 fn restored_environment(
     vars: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    restored_environment_scoped(vars, None)
+}
+
+fn restored_environment_scoped(
+    vars: impl IntoIterator<Item = (OsString, OsString)>,
+    allowed_dyld_root: Option<&std::path::Path>,
 ) -> Vec<(OsString, OsString)> {
     vars.into_iter()
         .filter_map(|(key, value)| {
             let bytes = key.as_bytes();
             match bytes.strip_prefix(CARRY.as_bytes()) {
+                Some(b"DYLD_INSERT_LIBRARIES") => {
+                    is_allowed_dyld_insert(&value, allowed_dyld_root)
+                        .then(|| (OsString::from("DYLD_INSERT_LIBRARIES"), value))
+                }
                 Some(name) if name.starts_with(b"DYLD_") => {
                     Some((OsString::from_vec(name.to_vec()), value))
                 }
@@ -78,13 +143,13 @@ fn restored_environment(
 }
 
 /// `[program, args…]` when Orbit was started as the trampoline. Only an
-/// absolute program path is accepted.
+/// absolute, allowlisted Wine/Steam executable path without `..` is accepted.
 pub fn requested(args: &[OsString]) -> Option<(PathBuf, Vec<OsString>)> {
     if args.get(1).map(|arg| arg.as_os_str()) != Some(FLAG.as_ref()) {
         return None;
     }
     let program = PathBuf::from(args.get(2)?);
-    program.is_absolute().then(|| (program, args[3..].to_vec()))
+    is_allowed_trampoline_program(&program).then(|| (program, args[3..].to_vec()))
 }
 
 /// Run before Tauri starts. Returns only when Orbit was not started as the
@@ -100,7 +165,16 @@ pub fn run_if_requested() {
 }
 
 fn exec_detached(program: &std::path::Path, args: &[OsString]) -> std::io::Error {
-    let Ok(path) = CString::new(program.as_os_str().as_bytes()) else {
+    if !is_allowed_trampoline_program(program) {
+        return std::io::ErrorKind::PermissionDenied.into();
+    }
+    let Ok(canonical_program) = program.canonicalize() else {
+        return std::io::ErrorKind::NotFound.into();
+    };
+    if !is_allowed_trampoline_program(&canonical_program) {
+        return std::io::ErrorKind::PermissionDenied.into();
+    }
+    let Ok(path) = CString::new(canonical_program.as_os_str().as_bytes()) else {
         return std::io::ErrorKind::InvalidInput.into();
     };
     let mut owned = vec![path.clone()];
@@ -115,8 +189,11 @@ fn exec_detached(program: &std::path::Path, args: &[OsString]) -> std::io::Error
         .map(|arg| arg.as_ptr() as *mut libc::c_char)
         .collect();
     argv.push(std::ptr::null_mut());
+    let allowed_dyld_root = crate::utils::paths::app_data_dir();
     let mut entries = Vec::new();
-    for (key, value) in restored_environment(std::env::vars_os()) {
+    for (key, value) in
+        restored_environment_scoped(std::env::vars_os(), Some(allowed_dyld_root.as_path()))
+    {
         let mut entry = key.into_vec();
         entry.push(b'=');
         entry.extend(value.into_vec());
@@ -133,11 +210,21 @@ fn exec_detached(program: &std::path::Path, args: &[OsString]) -> std::io::Error
     // SAFETY: every pointer outlives the call; on success SETEXEC never returns.
     unsafe {
         let mut attrs: libc::posix_spawnattr_t = std::ptr::null_mut();
-        if libc::posix_spawnattr_init(&mut attrs) != 0 {
-            return std::io::Error::last_os_error();
+        let init_rc = libc::posix_spawnattr_init(&mut attrs);
+        if init_rc != 0 {
+            return std::io::Error::from_raw_os_error(init_rc);
         }
-        libc::posix_spawnattr_setflags(&mut attrs, POSIX_SPAWN_SETEXEC | POSIX_SPAWN_SETSID);
-        responsibility_spawnattrs_setdisclaim(&mut attrs, 1);
+        let flags_rc =
+            libc::posix_spawnattr_setflags(&mut attrs, POSIX_SPAWN_SETEXEC | POSIX_SPAWN_SETSID);
+        if flags_rc != 0 {
+            libc::posix_spawnattr_destroy(&mut attrs);
+            return std::io::Error::from_raw_os_error(flags_rc);
+        }
+        let disclaim_rc = responsibility_spawnattrs_setdisclaim(&mut attrs, 1);
+        if disclaim_rc != 0 {
+            libc::posix_spawnattr_destroy(&mut attrs);
+            return std::io::Error::from_raw_os_error(disclaim_rc);
+        }
         let code = libc::posix_spawn(
             std::ptr::null_mut(),
             path.as_ptr(),
@@ -169,6 +256,9 @@ mod tests {
             .expect("trampoline");
         assert_eq!(program, PathBuf::from("/bin/wine"));
         assert_eq!(args, os(&["C:\\steam.exe", "-x"]));
+        // Arbitrary shells/interpreters are rejected by the trampoline allowlist.
+        assert!(requested(&os(&["/Orbit", FLAG, "/bin/sh", "-c", "id"])).is_none());
+        assert!(requested(&os(&["/Orbit", FLAG, "/opt/../bin/wine"])).is_none());
     }
 
     #[test]

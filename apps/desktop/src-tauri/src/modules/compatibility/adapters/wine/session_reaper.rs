@@ -14,14 +14,22 @@ const KILL_WAIT: Duration = Duration::from_secs(5);
 /// Pids (other than Orbit and launchd) whose session id is `session`.
 fn members(session: i32) -> Vec<i32> {
     let own = std::process::id() as i32;
-    let mut pids = vec![0i32; 8192];
+    // SAFETY: passing null/0 queries the required buffer size in bytes.
+    let needed_bytes = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    let capacity = if needed_bytes > 0 {
+        (needed_bytes as usize / std::mem::size_of::<i32>()).saturating_add(256)
+    } else {
+        8192
+    }
+    .clamp(256, 131_072);
+    let mut pids = vec![0i32; capacity];
     let bytes = (pids.len() * std::mem::size_of::<i32>()) as libc::c_int;
     // SAFETY: the buffer holds `bytes` bytes of pids.
     let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
     if count <= 0 {
         return Vec::new();
     }
-    pids.truncate(count as usize);
+    pids.truncate((count as usize).min(pids.len()));
     pids.into_iter()
         .filter(|pid| *pid > 1 && *pid != own)
         // SAFETY: getsid only reads the session id of a pid.

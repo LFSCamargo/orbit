@@ -38,13 +38,39 @@ pub fn prepare_icon_bytes(bytes: &[u8]) -> (Vec<u8>, String) {
     }
 }
 
-/// Composite semi-transparent pixels onto a black canvas; opaque images pass through unchanged.
-pub fn flatten_icon_onto_black(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let img = image::load_from_memory(bytes).map_err(|err| err.to_string())?;
+const MAX_DECODE_DIMENSION: u32 = 8192;
+const MAX_DECODE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
+
+fn allowed_slot(slot: &str) -> Result<&'static str, String> {
+    match slot {
+        "cover" => Ok("cover"),
+        "hero" => Ok("hero"),
+        "logo" => Ok("logo"),
+        "icon" => Ok("icon"),
+        "fallback" => Ok("fallback"),
+        _ => Err("Invalid artwork slot".into()),
+    }
+}
+
+fn decode_bounded_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| "Downloaded artwork is not a valid image".to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_DIMENSION);
+    limits.max_image_height = Some(MAX_DECODE_DIMENSION);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|_| "Downloaded artwork is not a valid image".to_string())
+}
+
+fn flatten_decoded_icon(img: &image::DynamicImage, original: &[u8]) -> Result<Vec<u8>, String> {
     let rgba = img.to_rgba8();
     let has_transparency = rgba.pixels().any(|pixel| pixel[3] < 250);
     if !has_transparency {
-        return Ok(bytes.to_vec());
+        return Ok(original.to_vec());
     }
 
     let (width, height) = rgba.dimensions();
@@ -61,6 +87,48 @@ pub fn flatten_icon_onto_black(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Composite semi-transparent pixels onto a black canvas; opaque images pass through unchanged.
+pub fn flatten_icon_onto_black(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let img = decode_bounded_image(bytes)?;
+    flatten_decoded_icon(&img, bytes)
+}
+
+fn write_cache_bytes(game_id: &str, slot: &str, bytes: &[u8], mime: &str) -> Result<PathBuf, String> {
+    let slot = allowed_slot(slot)?;
+    let safe_game = sanitize_segment(game_id);
+    if safe_game.is_empty() {
+        return Err("Invalid game id for artwork cache".into());
+    }
+    let root = artwork_cache_dir();
+    fs::create_dir_all(&root).map_err(|err| err.to_string())?;
+    let canonical_root = root.canonicalize().map_err(|err| err.to_string())?;
+    let dir = canonical_root.join(&safe_game);
+    if let Ok(meta) = fs::symlink_metadata(&dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err("Artwork cache path is invalid".into());
+        }
+    } else {
+        fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    }
+    let canonical_dir = dir.canonicalize().map_err(|err| err.to_string())?;
+    if !canonical_dir.starts_with(&canonical_root) {
+        return Err("Artwork cache path escapes cache directory".into());
+    }
+
+    let ext = extension_for_mime(mime, bytes);
+    let path = canonical_dir.join(format!("{slot}.{ext}"));
+    if path.parent() != Some(canonical_dir.as_path()) {
+        return Err("Invalid artwork cache target path".into());
+    }
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        if meta.file_type().is_symlink() || meta.is_dir() {
+            return Err("Refusing to overwrite unexpected artwork target".into());
+        }
+    }
+    fs::write(&path, bytes).map_err(|err| err.to_string())?;
+    Ok(path)
+}
+
 /// Persist downloaded artwork bytes under Application Support and return the file path.
 pub fn cache_artwork_bytes(
     game_id: &str,
@@ -68,28 +136,13 @@ pub fn cache_artwork_bytes(
     bytes: &[u8],
     mime: &str,
 ) -> Result<PathBuf, String> {
+    let slot = allowed_slot(slot)?;
     let (bytes, mime) = if slot == "icon" {
         prepare_icon_bytes(bytes)
     } else {
         (bytes.to_vec(), mime.to_string())
     };
-
-    let dir = artwork_cache_dir().join(sanitize_segment(game_id));
-    if dir.exists() && !dir.is_dir() {
-        return Err(format!(
-            "Artwork cache path is not a directory: {}",
-            dir.display()
-        ));
-    }
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-
-    let ext = extension_for_mime(&mime, &bytes);
-    let path = dir.join(format!("{slot}.{ext}"));
-    if path.is_dir() {
-        fs::remove_dir_all(&path).map_err(|err| err.to_string())?;
-    }
-    fs::write(&path, bytes).map_err(|err| err.to_string())?;
-    Ok(path)
+    write_cache_bytes(game_id, slot, &bytes, &mime)
 }
 
 pub fn mime_from_bytes(bytes: &[u8], url_hint: &str) -> String {
@@ -154,15 +207,25 @@ pub async fn download_and_cache_artwork(
     slot: &str,
     url: &str,
 ) -> Result<String, String> {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err("Artwork URL must be http(s)".into());
-    }
+    let validated_slot = allowed_slot(slot)?;
     let bytes = fetch_bytes(url).await?;
-    image::load_from_memory(&bytes)
-        .map_err(|_| "Downloaded artwork is not a valid image".to_string())?;
-    let mime = mime_from_bytes(&bytes, url);
-    let path = cache_artwork_bytes(game_id, slot, &bytes, &mime)?;
-    Ok(path_to_string(&path))
+    let game_id = game_id.to_string();
+    let url = url.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let decoded = decode_bounded_image(&bytes)?;
+        let (final_bytes, mime) = if validated_slot == "icon" {
+            let prepared = flatten_decoded_icon(&decoded, &bytes).unwrap_or(bytes);
+            let mime = mime_from_bytes(&prepared, &url);
+            (prepared, mime)
+        } else {
+            let mime = mime_from_bytes(&bytes, &url);
+            (bytes, mime)
+        };
+        let path = write_cache_bytes(&game_id, validated_slot, &final_bytes, &mime)?;
+        Ok(path_to_string(&path))
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 pub fn is_heavy_base64_data_url(value: &str) -> bool {
@@ -305,5 +368,12 @@ mod tests {
             decode_data_url(&format!("data:image/png;base64,{encoded}")).expect("decode");
         assert_eq!(mime, "image/png");
         assert_eq!(decoded, bytes);
+    }
+
+    #[test]
+    fn rejects_slot_traversal_and_empty_game_id() {
+        assert!(cache_artwork_bytes("game-1", "../escape", b"png", "image/png").is_err());
+        assert!(cache_artwork_bytes("game-1", "/tmp/pwn", b"png", "image/png").is_err());
+        assert!(cache_artwork_bytes("", "cover", b"png", "image/png").is_err());
     }
 }

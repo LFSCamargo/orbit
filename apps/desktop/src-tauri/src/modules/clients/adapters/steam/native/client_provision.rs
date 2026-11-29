@@ -32,6 +32,28 @@ const PACKAGES: &[&str] = &[
 const PACKAGE_LIMIT: u64 = 256 * 1024 * 1024;
 const MANIFEST_LIMIT: u64 = 1024 * 1024;
 
+const MAX_ZIP_EXTRACTED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+fn is_safe_manifest_version(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        && !value.starts_with('.')
+        && !value.contains("..")
+}
+
+fn is_safe_package_file(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 200
+        && !value.contains("..")
+        && !value.starts_with('.')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Package {
     file: String,
@@ -42,6 +64,9 @@ struct Package {
 pub fn ensure_shared(runtimes_root: &Path) -> Result<PathBuf, String> {
     let manifest = fetch_manifest()?;
     let version = manifest_version(&manifest).ok_or("Steam client manifest has no version")?;
+    if !is_safe_manifest_version(&version) {
+        return Err("Steam client manifest version is invalid".into());
+    }
     let shared = runtimes_root
         .join("steam-client")
         .join(&version)
@@ -69,6 +94,9 @@ pub fn ensure_shared(runtimes_root: &Path) -> Result<PathBuf, String> {
     for name in PACKAGES {
         let package = manifest_package(&manifest, name)
             .ok_or(format!("Steam client manifest has no {name}"))?;
+        if !is_safe_package_file(&package.file) {
+            return Err(format!("Steam client manifest has invalid package file for {name}"));
+        }
         let zip_path = scratch.join(format!("{name}.zip"));
         crate::utils::http::download_sha256(
             &format!("{CDN_BASE}{}", package.file),
@@ -202,8 +230,9 @@ fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
     if archive.len() > 4_096 {
         return Err("Steam client package has too many files".into());
     }
+    let mut total_extracted: u64 = 0;
     for index in 0..archive.len() {
-        let mut file = archive.by_index(index).map_err(|err| err.to_string())?;
+        let file = archive.by_index(index).map_err(|err| err.to_string())?;
         let Some(path) = file.enclosed_name().map(|path| path.to_path_buf()) else {
             return Err("Steam client package has an unsafe path".into());
         };
@@ -218,8 +247,14 @@ fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
+        let remaining = MAX_ZIP_EXTRACTED_BYTES.saturating_sub(total_extracted);
         let mut sink = std::fs::File::create(&out).map_err(|err| err.to_string())?;
-        std::io::copy(&mut file, &mut sink).map_err(|err| err.to_string())?;
+        let written = std::io::copy(&mut file.take(remaining + 1), &mut sink)
+            .map_err(|err| err.to_string())?;
+        total_extracted = total_extracted.saturating_add(written);
+        if total_extracted > MAX_ZIP_EXTRACTED_BYTES {
+            return Err("Steam client package exceeds extracted size limit".into());
+        }
     }
     Ok(())
 }

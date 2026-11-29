@@ -97,12 +97,7 @@ fn persist_session(
         return Err("Steam session file cannot be a symlink".into());
     }
     let body = serde_json::to_vec(&stored).map_err(|_| "Steam session could not be saved")?;
-    std::fs::write(&path, body).map_err(|err| err.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
+    crate::utils::fs::write_private_file(&path, &body)?;
     Ok(())
 }
 
@@ -247,7 +242,7 @@ fn write_login_file(path: &Path, body: &str) -> Result<(), String> {
     {
         return Err("Steam login file cannot be a symlink".into());
     }
-    std::fs::write(path, body).map_err(|err| err.to_string())
+    crate::utils::fs::write_private_file(path, body.as_bytes())
 }
 
 /// A Steam client has saved a login this prefix can reuse: a `RefreshToken`

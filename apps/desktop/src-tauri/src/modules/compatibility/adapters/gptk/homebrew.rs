@@ -14,6 +14,24 @@ use std::{
 };
 
 const HOMEBREW_APPLE_TAP: &str = "apple/apple";
+const HOMEBREW_GPTK_NAME: &str = "game-porting-toolkit";
+const HOMEBREW_GPTK_FULL_NAME: &str = "apple/apple/game-porting-toolkit";
+
+fn validate_gptk_formula(formula: &GptkFormula) -> Result<()> {
+    if formula.tap != HOMEBREW_APPLE_TAP
+        || formula.name != HOMEBREW_GPTK_NAME
+        || formula.full_name != HOMEBREW_GPTK_FULL_NAME
+    {
+        bail!("Only Apple's official game-porting-toolkit Homebrew formula is allowed");
+    }
+    if formula.version.trim().is_empty()
+        || formula.version.contains("..")
+        || formula.version.contains(['/', '\\', '\0'])
+    {
+        bail!("Invalid GPTK formula version");
+    }
+    Ok(())
+}
 
 /// A GPTK formula available through a Homebrew tap.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,31 +252,31 @@ where
     if !cfg!(target_os = "macos") {
         bail!("Game Porting Toolkit is only available on macOS");
     }
+    validate_gptk_formula(formula)?;
     progress("Checking Homebrew…");
-    ensure_tap(&formula.tap)?;
+    ensure_tap(HOMEBREW_APPLE_TAP)?;
 
-    progress(&format!("Installing {}…", formula.full_name));
+    progress(&format!("Installing {HOMEBREW_GPTK_FULL_NAME}…"));
     run_brew(
-        &["install", "--formula", &formula.full_name],
+        &["install", "--formula", "--", HOMEBREW_GPTK_FULL_NAME],
         Duration::from_secs(900),
     )
     .context("Game Porting Toolkit installation failed")?;
 
     progress("Registering payload…");
-    let name = formula.name.as_str();
-    let payload = find_gptk_payload(name)
+    let payload = find_gptk_payload(HOMEBREW_GPTK_NAME)
         .context("Game Porting Toolkit was installed but its payload could not be located")?;
 
     // The formula also provides a Wine build; register it as the managed Wine
     // runtime so the user does not need a separate Wine installation.
-    if let Some(wine) = find_gptk_wine(name) {
+    if let Some(wine) = find_gptk_wine(HOMEBREW_GPTK_NAME) {
         let _ = probe(&wine);
     }
 
     components::register(
         root,
         "gptk".into(),
-        format!("{} {}", formula.full_name, formula.version),
+        format!("{HOMEBREW_GPTK_NAME} {}", formula.version.trim()),
         payload,
     )
 }
@@ -266,6 +284,33 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_non_apple_homebrew_formulae() {
+        let valid = GptkFormula {
+            tap: HOMEBREW_APPLE_TAP.into(),
+            name: HOMEBREW_GPTK_NAME.into(),
+            version: "1.1".into(),
+            full_name: HOMEBREW_GPTK_FULL_NAME.into(),
+        };
+        assert!(validate_gptk_formula(&valid).is_ok());
+
+        let evil_tap = GptkFormula {
+            tap: "attacker/evil".into(),
+            name: HOMEBREW_GPTK_NAME.into(),
+            version: "1.1".into(),
+            full_name: "attacker/evil/pwn".into(),
+        };
+        assert!(validate_gptk_formula(&evil_tap).is_err());
+
+        let bad_version = GptkFormula {
+            tap: HOMEBREW_APPLE_TAP.into(),
+            name: HOMEBREW_GPTK_NAME.into(),
+            version: "../escape".into(),
+            full_name: HOMEBREW_GPTK_FULL_NAME.into(),
+        };
+        assert!(validate_gptk_formula(&bad_version).is_err());
+    }
 
     #[test]
     fn brew_detection_is_non_fatal_on_non_macos() {

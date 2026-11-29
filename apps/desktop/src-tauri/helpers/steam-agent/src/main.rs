@@ -205,8 +205,14 @@ mod windows {
         if ok == 0 {
             return Err("DPAPI could not wrap the Steam token".into());
         }
-        let blob = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-        unsafe { LocalFree(out.pbData as *mut c_void) };
+        let blob = if out.pbData.is_null() || out.cbData == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec()
+        };
+        if !out.pbData.is_null() {
+            unsafe { LocalFree(out.pbData as *mut c_void) };
+        }
         Ok(blob)
     }
 
@@ -237,8 +243,19 @@ mod windows {
         if ok == 0 {
             return Err("DPAPI could not unwrap the saved Steam login".into());
         }
-        let data = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-        unsafe { LocalFree(out.pbData as *mut c_void) };
+        let data = if out.pbData.is_null() || out.cbData == 0 {
+            Vec::new()
+        } else {
+            let slice = unsafe { std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize) };
+            let copy = slice.to_vec();
+            for byte in slice.iter_mut() {
+                unsafe { std::ptr::write_volatile(byte, 0) };
+            }
+            copy
+        };
+        if !out.pbData.is_null() {
+            unsafe { LocalFree(out.pbData as *mut c_void) };
+        }
         Ok(data)
     }
 
@@ -384,16 +401,24 @@ mod windows {
     }
 
     fn interface_pipe(interface: *mut c_void) -> i32 {
+        if interface.is_null() {
+            return 0;
+        }
         let vtable = unsafe { *(interface as *const *const *const c_void) };
         if vtable.is_null() {
             return 0;
         }
-        let method: InterfacePipe = unsafe { std::mem::transmute(*vtable) };
+        let method_ptr = unsafe { *vtable };
+        if method_ptr.is_null() {
+            return 0;
+        }
+        let method: InterfacePipe = unsafe { std::mem::transmute(method_ptr) };
         unsafe { method(interface) }
     }
 
     fn cstr(text: &str) -> Vec<u8> {
-        let mut bytes = text.as_bytes().to_vec();
+        // Strip any interior NUL bytes so Win32 ANSI APIs never silently truncate strings.
+        let mut bytes: Vec<u8> = text.bytes().filter(|&b| b != 0).collect();
         bytes.push(0);
         bytes
     }
@@ -436,9 +461,19 @@ mod windows {
         }
         let user = unsafe { create_user(&mut pipe) };
         if user == 0 {
+            unsafe { release_pipe(pipe) };
             return Err("steamclient would not create a user".into());
         }
-        let steam_id = request.steam_id_u64()?;
+        let steam_id = match request.steam_id_u64() {
+            Ok(id) => id,
+            Err(err) => {
+                unsafe {
+                    release_user(pipe, user);
+                    release_pipe(pipe);
+                }
+                return Err(err);
+            }
+        };
         unsafe { log_on(user, pipe, steam_id) };
 
         let logged = wait_logged_on(logged_on, get_callback, free_last, user, pipe);

@@ -61,7 +61,7 @@ pub fn is_compressed(meta: &fs::Metadata) -> bool {
 
 /// Bytes the file takes on disk (compressed files count their resource fork).
 pub fn allocated(meta: &fs::Metadata) -> u64 {
-    meta.blocks() * 512
+    meta.blocks().saturating_mul(512)
 }
 
 /// LZFSE encoder with its scratch buffer, one per worker thread.
@@ -257,8 +257,8 @@ fn copy_xattrs(source: &CStr, target: &File) -> io::Result<()> {
 /// Mode, flags and times of `meta` on `file`; `flags` replaces the original ones.
 fn finish_metadata(file: &File, meta: &fs::Metadata, flags: u32) -> io::Result<()> {
     let fd = file.as_raw_fd();
-    // SAFETY: valid fd; mode is masked to permission bits.
-    check(unsafe { libc::fchmod(fd, (meta.mode() & 0o7777) as libc::mode_t) })?;
+    // SAFETY: valid fd; mode is masked to plain rwx permission bits (never setuid/setgid/sticky).
+    check(unsafe { libc::fchmod(fd, (meta.mode() & 0o0777) as libc::mode_t) })?;
     // SAFETY: valid fd.
     check(unsafe { libc::fchflags(fd, flags) })?;
     let times = [
@@ -315,8 +315,15 @@ fn unchanged(path: &Path, before: &fs::Metadata) -> bool {
     })
 }
 
+fn open_nofollow(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
 fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
-    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    let (mut a, mut b) = (open_nofollow(a)?, open_nofollow(b)?);
     let (mut left, mut right) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
     loop {
         let n = read_full(&mut a, &mut left)?;
@@ -359,7 +366,10 @@ pub fn compress(path: &Path, encoder: &mut Encoder) -> io::Result<Outcome> {
     if has_xattr(&c_source, RESOURCE_FORK) {
         return Ok(Outcome::Skipped);
     }
-    let mut source = File::open(path)?;
+    let mut source = open_nofollow(path)?;
+    if !eligible(&source.metadata()?) {
+        return Ok(Outcome::Skipped);
+    }
     let (temp, mut guard) = create_temp(path)?;
     let blocks = meta.len().div_ceil(BLOCK as u64);
     let mut position = (blocks + 1) * 4;
@@ -418,7 +428,10 @@ pub fn decompress(path: &Path) -> io::Result<Outcome> {
         return Ok(Outcome::Skipped);
     }
     let c_source = c_path(path)?;
-    let mut source = File::open(path)?;
+    let mut source = open_nofollow(path)?;
+    if !eligible(&source.metadata()?) {
+        return Ok(Outcome::Skipped);
+    }
     let (mut temp, mut guard) = create_temp(path)?;
     let copied = io::copy(&mut source, &mut temp)?;
     temp.flush()?;

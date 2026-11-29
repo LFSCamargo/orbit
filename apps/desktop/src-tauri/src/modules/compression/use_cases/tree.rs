@@ -56,7 +56,7 @@ fn free_space(path: &Path) -> Option<u64> {
     }
     // SAFETY: statvfs succeeded.
     let stats = unsafe { stats.assume_init() };
-    Some(stats.f_bavail as u64 * stats.f_frsize)
+    Some((stats.f_bavail as u64).saturating_mul(stats.f_frsize))
 }
 
 fn is_scratch(codec: &dyn Codec, path: &Path) -> bool {
@@ -128,7 +128,8 @@ pub fn apply(
                         break;
                     };
                     if direction == Direction::Decompress
-                        && free_space(root).is_some_and(|free| free < size + FREE_SPACE_RESERVE)
+                        && free_space(root)
+                            .is_some_and(|free| free < size.saturating_add(FREE_SPACE_RESERVE))
                     {
                         *stop.lock() = Some(
                             "Not enough free space to decompress every game. Free some space, then turn compression off again."

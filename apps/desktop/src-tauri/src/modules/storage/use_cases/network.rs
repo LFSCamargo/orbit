@@ -167,6 +167,7 @@ pub fn start(app: AppHandle) {
 fn run_sampler(app: &AppHandle) {
     let mut sampler = Sampler::default();
     let mut link = Link::default();
+    let mut last_emitted: Option<NetworkStats> = None;
     loop {
         let readings = read_interfaces();
         let routable = readings
@@ -185,8 +186,10 @@ fn run_sampler(app: &AppHandle) {
         if should_push(
             changed.is_some(),
             crate::modules::launching::use_cases::game_activity::running(),
-        ) {
+        ) && last_emitted != Some(stats)
+        {
             let _ = app.emit(STATS_EVENT, stats);
+            last_emitted = Some(stats);
         }
         if let Some(online) = changed {
             crate::modules::storage::use_cases::queue::network_changed(app, online);
@@ -267,24 +270,30 @@ fn read_interfaces() -> Vec<Reading> {
             sent: 0,
             routable: false,
         });
-        // SAFETY: ifa_addr is non-null and points at a sockaddr of `sa_family`.
-        let family = i32::from(unsafe { (*entry.ifa_addr).sa_family });
+        // SAFETY: ifa_addr is non-null and points at a sockaddr with `sa_family` and `sa_len`.
+        let sa = unsafe { std::ptr::read_unaligned(entry.ifa_addr) };
+        let family = i32::from(sa.sa_family);
+        let sa_len = usize::from(sa.sa_len);
         match family {
             libc::AF_LINK if !entry.ifa_data.is_null() => {
-                // SAFETY: AF_LINK entries carry an if_data in ifa_data.
-                let data = unsafe { &*(entry.ifa_data as *const libc::if_data) };
+                // SAFETY: AF_LINK entries carry an if_data in ifa_data; read_unaligned avoids alignment UB.
+                let data =
+                    unsafe { std::ptr::read_unaligned(entry.ifa_data as *const libc::if_data) };
                 reading.received = data.ifi_ibytes;
                 reading.sent = data.ifi_obytes;
             }
-            libc::AF_INET => {
-                // SAFETY: AF_INET addresses are sockaddr_in.
-                let addr = unsafe { &*(entry.ifa_addr as *const libc::sockaddr_in) };
+            libc::AF_INET if sa_len >= std::mem::size_of::<libc::sockaddr_in>() => {
+                // SAFETY: sa_len verified >= size_of::<sockaddr_in>(); read_unaligned avoids alignment UB.
+                let addr =
+                    unsafe { std::ptr::read_unaligned(entry.ifa_addr as *const libc::sockaddr_in) };
                 let ip = std::net::Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr));
                 reading.routable |= routable_v4(ip);
             }
-            libc::AF_INET6 => {
-                // SAFETY: AF_INET6 addresses are sockaddr_in6.
-                let addr = unsafe { &*(entry.ifa_addr as *const libc::sockaddr_in6) };
+            libc::AF_INET6 if sa_len >= std::mem::size_of::<libc::sockaddr_in6>() => {
+                // SAFETY: sa_len verified >= size_of::<sockaddr_in6>(); read_unaligned avoids alignment UB.
+                let addr = unsafe {
+                    std::ptr::read_unaligned(entry.ifa_addr as *const libc::sockaddr_in6)
+                };
                 let ip = std::net::Ipv6Addr::from(addr.sin6_addr.s6_addr);
                 reading.routable |= routable_v6(ip);
             }

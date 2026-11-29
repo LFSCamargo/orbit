@@ -32,7 +32,7 @@ pub async fn pick_open_path(
     window: WebviewWindow,
     options: PickOpenOptions,
 ) -> Result<Option<String>, String> {
-    prepare_macos_for_dialog(&app)?;
+    prepare_macos_for_dialog(&app).await?;
 
     let window_for_parent = window.clone();
     let options_for_dialog = options.clone();
@@ -52,39 +52,44 @@ pub async fn pick_open_path(
 /// Open Finder on a known installation path. Rejects relative paths and `..`.
 #[tauri::command]
 pub async fn reveal_path(path: String) -> Result<(), String> {
-    let candidate = PathBuf::from(&path);
-    if !candidate.is_absolute()
-        || candidate
-            .components()
-            .any(|component| matches!(component, Component::ParentDir))
-    {
-        return Err("That location cannot be opened.".into());
-    }
-    let canonical = candidate
-        .canonicalize()
-        .map_err(|_| "That location is not available.".to_string())?;
-    let status = Command::new("open")
-        .arg("-R")
-        .arg(&canonical)
-        .status()
-        .map_err(|err| err.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("Could not show that folder.".into())
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let candidate = PathBuf::from(&path);
+        if !candidate.is_absolute()
+            || candidate
+                .components()
+                .any(|component| matches!(component, Component::ParentDir))
+        {
+            return Err("That location cannot be opened.".into());
+        }
+        let canonical = candidate
+            .canonicalize()
+            .map_err(|_| "That location is not available.".to_string())?;
+        let status = Command::new("open")
+            .arg("-R")
+            .arg("--")
+            .arg(&canonical)
+            .status()
+            .map_err(|err| err.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("Could not show that folder.".into())
+        }
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
-fn prepare_macos_for_dialog(app: &AppHandle) -> Result<(), String> {
+async fn prepare_macos_for_dialog(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = tokio::sync::oneshot::channel();
         app.run_on_main_thread(move || {
             crate::commands::window::activate_orbit_app();
             let _ = tx.send(());
         })
         .map_err(|err| err.to_string())?;
-        rx.recv().map_err(|err| err.to_string())?;
+        rx.await.map_err(|err| err.to_string())?;
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -151,13 +156,20 @@ fn build_dialog(window: &WebviewWindow, options: &PickOpenOptions) -> BuiltDialo
 fn allow_picked_path(window: &WebviewWindow, path: &str, directory: bool) -> Result<(), String> {
     let path = PathBuf::from(path);
     let scopes = window.state::<tauri::scope::Scopes>();
+    let asset_scope = window.app_handle().asset_protocol_scope();
 
     if directory {
         scopes
             .allow_directory(&path, true)
             .map_err(|err| err.to_string())?;
+        asset_scope
+            .allow_directory(&path, true)
+            .map_err(|err| err.to_string())?;
     } else {
         scopes.allow_file(&path).map_err(|err| err.to_string())?;
+        asset_scope
+            .allow_file(&path)
+            .map_err(|err| err.to_string())?;
     }
 
     Ok(())

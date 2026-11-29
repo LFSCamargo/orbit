@@ -5,7 +5,6 @@
 //! IPC master, and signals readiness. This is the agent half of the presence
 //! choice in `steam_native::agent`; the silent-client half stays in
 //! `services::container_steam`. The token is never logged.
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -424,13 +423,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     {
         return Err("Agent control file cannot be a symlink".into());
     }
-    let mut file = std::fs::File::create(path).map_err(|err| err.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
-    }
-    file.write_all(bytes).map_err(|err| err.to_string())?;
+    crate::utils::fs::write_private_file(path, bytes)?;
     Ok(path.to_path_buf())
 }
 

@@ -413,12 +413,8 @@ fn store_session(dir: &Path, account: &XboxAccount, refresh_token: &str) -> Resu
     {
         return Err("Xbox session file cannot be a symlink".into());
     }
-    std::fs::write(&path, stored.as_slice()).map_err(|_| "Xbox account could not be saved")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
+    crate::utils::fs::write_private_file(&path, stored.as_slice())
+        .map_err(|_| "Xbox account could not be saved".to_string())?;
     Ok(())
 }
 

@@ -28,8 +28,9 @@ pub fn terminate_pid(pid: u32) -> Result<()> {
 }
 
 pub fn list_process_pids_by_name(name: &str) -> Result<Vec<u32>> {
+    let escaped = regex::escape(name);
     let output = Command::new("pgrep")
-        .args(["-if", name])
+        .args(["-if", "--", &escaped])
         .output()
         .with_context(|| format!("Failed to run pgrep for {name}"))?;
 

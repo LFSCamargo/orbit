@@ -51,6 +51,57 @@ pub fn remove_inside(target: &Path, root: &Path) -> Result<u64, RemoveError> {
     Ok(bytes)
 }
 
+/// Atomically write sensitive data to `path` with mode `0600` (owner-only) on Unix,
+/// refusing symlinks via `O_NOFOLLOW` so secret tokens are never briefly world-readable.
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    if path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Err("Refusing to write private file through a symlink".into());
+    }
+    let tmp_name = format!(
+        ".{}.tmp-{}",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("secret"),
+        uuid::Uuid::new_v4()
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    let write_result = (|| -> Result<(), String> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut file = options.open(&tmp_path).map_err(|err| err.to_string())?;
+        file.write_all(bytes).map_err(|err| err.to_string())?;
+        file.sync_all().map_err(|err| err.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|err| err.to_string())?;
+        }
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
 /// A regular file's text, or `None` when it is missing, not a file, not UTF-8
 /// or longer than `limit` bytes. At most `limit + 1` bytes are ever read.
 pub fn read_text_capped(path: &Path, limit: u64) -> Option<String> {
@@ -77,6 +128,24 @@ mod tests {
         assert!(read_text_capped(&file, 4).is_none());
         assert!(read_text_capped(&dir, 1024).is_none());
         assert!(read_text_capped(&dir.join("missing"), 1024).is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writes_private_files_mode_0600_and_rejects_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("orbit-priv-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("token.json");
+        write_private_file(&secret, b"secret-token").unwrap();
+        let mode = fs::metadata(&secret).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(fs::read(&secret).unwrap(), b"secret-token");
+
+        let link = dir.join("link.json");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        assert!(write_private_file(&link, b"overwrite").is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

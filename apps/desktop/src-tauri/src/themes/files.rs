@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::models::{ThemeBranding, ThemeColors, ThemeDefinition};
+use crate::models::{ThemeBranding, ThemeColors, ThemeDefinition, ThemeFonts, ThemeMotion};
 
 /// Themes written from the in-app studio; keeps them apart from built-in ids.
 pub const STUDIO_PREFIX: &str = "custom-";
@@ -105,6 +105,92 @@ fn sanitize_branding(branding: ThemeBranding) -> Option<ThemeBranding> {
     (!empty).then_some(clean)
 }
 
+const MAX_FONT_NAME_LEN: usize = 64;
+
+fn sanitize_font_name(value: Option<String>) -> Option<String> {
+    let trimmed = value?.trim().to_string();
+    if trimmed.is_empty() || trimmed.len() > MAX_FONT_NAME_LEN {
+        return None;
+    }
+    trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .then_some(trimmed)
+}
+
+fn sanitize_fonts(fonts: ThemeFonts) -> Option<ThemeFonts> {
+    let clean = ThemeFonts {
+        display: sanitize_font_name(fonts.display),
+        body: sanitize_font_name(fonts.body),
+    };
+    (clean.display.is_some() || clean.body.is_some()).then_some(clean)
+}
+
+fn sanitize_css_length(value: Option<String>, max_px: f32, max_rem: f32) -> Option<String> {
+    let trimmed = value?.trim().to_string();
+    if let Some(num) = trimmed.strip_suffix("px") {
+        let parsed: f32 = num.parse().ok()?;
+        if parsed.is_finite() && (0.0..=max_px).contains(&parsed) {
+            return Some(trimmed);
+        }
+    } else if let Some(num) = trimmed.strip_suffix("rem") {
+        let parsed: f32 = num.parse().ok()?;
+        if parsed.is_finite() && (0.0..=max_rem).contains(&parsed) {
+            return Some(trimmed);
+        }
+    }
+    None
+}
+
+fn sanitize_motion_duration(value: Option<String>) -> Option<String> {
+    let trimmed = value?.trim().to_string();
+    if let Some(num) = trimmed.strip_suffix("ms") {
+        let parsed: f32 = num.parse().ok()?;
+        if parsed.is_finite() && (0.0..=2000.0).contains(&parsed) {
+            return Some(trimmed);
+        }
+    } else if let Some(num) = trimmed.strip_suffix('s') {
+        let parsed: f32 = num.parse().ok()?;
+        if parsed.is_finite() && (0.0..=2.0).contains(&parsed) {
+            return Some(trimmed);
+        }
+    }
+    None
+}
+
+fn sanitize_motion_easing(value: Option<String>) -> Option<String> {
+    let trimmed = value?.trim().to_string();
+    if matches!(
+        trimmed.as_str(),
+        "linear" | "ease" | "ease-in" | "ease-out" | "ease-in-out"
+    ) {
+        return Some(trimmed);
+    }
+    let inner = trimmed.strip_prefix("cubic-bezier(")?.strip_suffix(')')?;
+    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+    if parts.len() != 4 {
+        return None;
+    }
+    let nums: Vec<f32> = parts
+        .into_iter()
+        .map(|part| part.parse::<f32>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let valid = nums.iter().all(|n| n.is_finite())
+        && (0.0..=1.0).contains(&nums[0])
+        && (0.0..=1.0).contains(&nums[2])
+        && (-2.0..=2.0).contains(&nums[1])
+        && (-2.0..=2.0).contains(&nums[3]);
+    valid.then_some(trimmed)
+}
+
+fn sanitize_motion(motion: ThemeMotion) -> Option<ThemeMotion> {
+    let clean = ThemeMotion {
+        duration: sanitize_motion_duration(motion.duration),
+        easing: sanitize_motion_easing(motion.easing),
+    };
+    (clean.duration.is_some() || clean.easing.is_some()).then_some(clean)
+}
+
 /// Theme JSON is user-editable and untrusted; drop anything the shell should not render.
 pub fn sanitize_theme(theme: ThemeDefinition) -> Option<ThemeDefinition> {
     if !is_valid_theme_id(&theme.id) || !colors_valid(&theme.colors) {
@@ -112,12 +198,18 @@ pub fn sanitize_theme(theme: ThemeDefinition) -> Option<ThemeDefinition> {
     }
     let name = clip(Some(theme.name), MAX_NAME_LEN)?;
     Some(ThemeDefinition {
+        id: theme.id,
         name,
         description: clip(theme.description, MAX_DESCRIPTION_LEN),
         author: clip(theme.author, MAX_NAME_LEN),
         kind: theme.kind.filter(|kind| KINDS.contains(&kind.as_str())),
+        fonts: theme.fonts.and_then(sanitize_fonts),
+        colors: theme.colors,
+        radius: sanitize_css_length(theme.radius, 128.0, 8.0),
+        card_radius: sanitize_css_length(theme.card_radius, 128.0, 8.0),
+        blur: sanitize_css_length(theme.blur, 64.0, 4.0),
+        motion: theme.motion.and_then(sanitize_motion),
         branding: theme.branding.and_then(sanitize_branding),
-        ..theme
     })
 }
 
@@ -355,5 +447,35 @@ mod tests {
             .unwrap();
         assert!(list_themes(&dir).unwrap().is_empty());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sanitizes_untrusted_css_tokens_and_font_names() {
+        let mut input = theme("custom-css");
+        input.fonts = Some(ThemeFonts {
+            display: Some("Bad\"; background: url(https://evil)".into()),
+            body: Some("SF Pro Display".into()),
+        });
+        input.blur = Some("99999px".into());
+        input.radius = Some("1.5rem".into());
+        input.card_radius = Some("calc(100vw)".into());
+        input.motion = Some(ThemeMotion {
+            duration: Some("999s".into()),
+            easing: Some("cubic-bezier(0.16, 1, 0.3, 1)".into()),
+        });
+
+        let cleaned = sanitize_theme(input).expect("valid theme");
+        let fonts = cleaned.fonts.expect("body font kept");
+        assert_eq!(fonts.display, None);
+        assert_eq!(fonts.body.as_deref(), Some("SF Pro Display"));
+        assert_eq!(cleaned.blur, None);
+        assert_eq!(cleaned.radius.as_deref(), Some("1.5rem"));
+        assert_eq!(cleaned.card_radius, None);
+        let motion = cleaned.motion.expect("easing kept");
+        assert_eq!(motion.duration, None);
+        assert_eq!(
+            motion.easing.as_deref(),
+            Some("cubic-bezier(0.16, 1, 0.3, 1)")
+        );
     }
 }

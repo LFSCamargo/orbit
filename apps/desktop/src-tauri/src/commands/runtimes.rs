@@ -256,11 +256,13 @@ pub async fn install_component(
 
 #[tauri::command]
 pub async fn component_status() -> Result<Vec<InstalledComponent>, String> {
-    Ok(
+    tauri::async_runtime::spawn_blocking(|| {
         crate::modules::compatibility::use_cases::components::installed_components(
             &runtimes::root(),
-        ),
-    )
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

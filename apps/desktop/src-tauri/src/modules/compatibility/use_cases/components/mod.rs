@@ -19,7 +19,59 @@ use std::{
 const COMPONENTS_DIR: &str = "components";
 const MANIFEST_FILE: &str = "orbit-component.json";
 const MAX_DOWNLOAD_BYTES: u64 = 1_000_000_000;
+const MAX_EXTRACTED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES: usize = 65_536;
 const DOWNLOAD_TIMEOUT_SECS: u64 = 900;
+
+fn expected_github_repo(id: &str) -> Option<&'static str> {
+    match id {
+        "wine-stable" | "wine-devel" | "wine-staging" => Some("Gcenx/macOS_Wine_builds"),
+        "dxvk" => Some("Gcenx/DXVK-macOS"),
+        "dxmt" => Some("3Shain/dxmt"),
+        "moltenvk" => Some("KhronosGroup/MoltenVK"),
+        "vkd3d-proton" => Some("HansKristian-Work/vkd3d-proton"),
+        "gptk" => Some("Gcenx/game-porting-toolkit"),
+        _ => None,
+    }
+}
+
+pub(crate) fn validate_version_name(version: &str) -> Result<String> {
+    let trimmed = version.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.starts_with('.')
+        || trimmed.contains("..")
+        || trimmed.contains(['/', '\\', '\0'])
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        bail!("Invalid component version: {version}");
+    }
+    Ok(trimmed.replace(|c: char| c.is_whitespace(), "_"))
+}
+
+pub(crate) fn validate_download_url(id: &str, url: &str) -> Result<reqwest::Url> {
+    let repo = expected_github_repo(id)
+        .with_context(|| format!("Component {id} cannot be downloaded from a remote URL"))?;
+    let parsed = reqwest::Url::parse(url).context("Component download URL is invalid")?;
+    if parsed.scheme() != "https"
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.host_str() != Some("github.com")
+    {
+        bail!("Component downloads must come from https://github.com");
+    }
+    let expected_prefix = format!("/{repo}/releases/download/");
+    let path = parsed.path();
+    if !path.starts_with(&expected_prefix)
+        || path.split('/').any(|segment| segment == ".." || segment == ".")
+    {
+        bail!("Component download URL does not match the trusted {repo} release feed");
+    }
+    Ok(parsed)
+}
 
 pub(crate) static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
@@ -166,10 +218,34 @@ pub(crate) fn ensure_components_root(root: &Path) -> Result<()> {
 /// roughly one percent so a slow mirror cannot flood the IPC channel, and the
 /// final count is always reported.
 fn download_bytes(url: &str, expected_size: u64, progress: &mut dyn FnMut(u64)) -> Result<Vec<u8>> {
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Too many redirects");
+        }
+        let target = attempt.url();
+        let allowed = target.scheme() == "https"
+            && target.port().is_none()
+            && target.username().is_empty()
+            && target.password().is_none()
+            && matches!(
+                target.host_str(),
+                Some(
+                    "github.com"
+                        | "objects.githubusercontent.com"
+                        | "release-assets.githubusercontent.com"
+                )
+            );
+        if allowed {
+            attempt.follow()
+        } else {
+            attempt.error("Blocked redirect to untrusted download host")
+        }
+    });
     let client = reqwest::blocking::Client::builder()
         .user_agent(concat!("Orbit/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
+        .redirect(redirect_policy)
         .build()
         .context("Orbit could not prepare its download connection. Retry the install")?;
     let file = url.rsplit('/').next().unwrap_or(url);
@@ -288,11 +364,24 @@ pub(crate) fn extract_archive_entries<R: Read>(
     archive: &mut tar::Archive<R>,
     destination: &Path,
 ) -> Result<()> {
+    let mut total_bytes: u64 = 0;
+    let mut entry_count: usize = 0;
     for entry in archive.entries().context("Cannot read archive")? {
+        entry_count += 1;
+        if entry_count > MAX_ARCHIVE_ENTRIES {
+            bail!("Archive contains too many entries");
+        }
         let mut entry = entry.context("Cannot read archive entry")?;
         let kind = entry.header().entry_type();
         if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() && !kind.is_hard_link() {
             bail!("Archive contains an unsupported link or file type");
+        }
+        if kind.is_file() {
+            let size = entry.header().size().context("Cannot inspect entry size")?;
+            total_bytes = total_bytes
+                .checked_add(size)
+                .filter(|&sum| sum <= MAX_EXTRACTED_BYTES)
+                .context("Archive exceeds the maximum extracted size limit")?;
         }
         if kind.is_symlink() || kind.is_hard_link() {
             let target = entry
@@ -586,9 +675,10 @@ where
 
     let kind = ComponentKind::from_component_id(&spec.id)
         .with_context(|| format!("Unknown component id: {}", spec.id))?;
+    let safe_version = validate_version_name(&spec.version)?;
 
     ensure_components_root(root)?;
-    let dir = component_dir(root, &spec.id, &spec.version);
+    let dir = component_dir(root, &spec.id, &safe_version);
     let name = label(&spec);
     if manifest_path(&dir).is_file() {
         let existing = load_manifest(&dir)?;
@@ -613,7 +703,7 @@ where
     let staging = components_root(root).join(format!(
         ".installing-{}-{}-{}",
         spec.id,
-        spec.version,
+        safe_version,
         uuid::Uuid::new_v4()
     ));
     fs::create_dir_all(&staging)?;
@@ -657,13 +747,15 @@ where
             spec.url.rsplit('/').next().unwrap_or(&spec.url)
         );
     }
+    let _ = validate_version_name(&spec.version)?;
+    let parsed_url = validate_download_url(&spec.id, &spec.url)?;
     let name = label(&spec);
     progress(SetupProgress::Downloading {
         component: name.clone(),
         downloaded_bytes: 0,
         total_bytes: spec.size,
     });
-    let bytes = download_bytes(&spec.url, spec.size, &mut |downloaded| {
+    let bytes = download_bytes(parsed_url.as_str(), spec.size, &mut |downloaded| {
         progress(SetupProgress::Downloading {
             component: name.clone(),
             downloaded_bytes: downloaded,
@@ -714,8 +806,9 @@ pub fn register(
     }
     let kind = ComponentKind::from_component_id(&id)
         .with_context(|| format!("Unknown component id: {id}"))?;
+    let safe_version = validate_version_name(&version)?;
     ensure_components_root(root)?;
-    let dir = component_dir(root, &id, &version);
+    let dir = component_dir(root, &id, &safe_version);
     fs::create_dir_all(&dir)?;
 
     let validated_path = match kind {
@@ -1092,5 +1185,32 @@ mod tests {
         let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::default());
         encoder.write_all(&tar_bytes).unwrap();
         encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn rejects_untrusted_component_urls_and_traversal_versions() {
+        assert!(validate_download_url(
+            "dxvk",
+            "https://github.com/Gcenx/DXVK-macOS/releases/download/v1.10.3/dxvk-macOS-async-v1.10.3.tar.gz"
+        )
+        .is_ok());
+        assert!(validate_download_url(
+            "dxvk",
+            "https://github.com/evil/DXVK-macOS/releases/download/v1/dxvk.tar.gz"
+        )
+        .is_err());
+        assert!(validate_download_url("dxvk", "https://evil.example/dxvk.tar.gz").is_err());
+        assert!(validate_download_url(
+            "zink",
+            "https://github.com/Gcenx/DXVK-macOS/releases/download/v1/zink.tar.gz"
+        )
+        .is_err());
+
+        assert!(validate_version_name("").is_err());
+        assert!(validate_version_name(".").is_err());
+        assert!(validate_version_name("..").is_err());
+        assert!(validate_version_name("../escape").is_err());
+        assert!(validate_version_name("v1.0/bad").is_err());
+        assert_eq!(validate_version_name("v1.10.3").unwrap(), "v1.10.3");
     }
 }
