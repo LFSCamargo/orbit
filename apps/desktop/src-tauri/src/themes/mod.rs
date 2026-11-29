@@ -1,5 +1,6 @@
 //! Themes: custom theme files, the catalog, previews, artwork and the
-//! hero lighting and glass materials themes render with.
+//! hero lighting and glass materials themes render with, and the app icons.
+pub mod app_icons;
 pub mod artwork;
 pub mod bundled;
 pub mod catalog;

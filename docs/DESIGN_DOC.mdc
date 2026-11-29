@@ -98,7 +98,7 @@ Before any screen, a first run shows onboarding (Welcome → Setup → Account �
 | Search | `search` | Browse the collection on empty search and filter the unified library by title |
 | Game details | `game-details` | Overview, Settings (General / Artwork / Launch), play/install/locate |
 | Add game | `add-game` | Importer detection, scans, manual import |
-| Settings | `settings` | Theme picker + theme studio, SteamGridDB/RAWG keys, auto-enrich, library maintenance |
+| Settings | `settings` | Theme picker + theme studio, app icon picker, SteamGridDB/RAWG keys, auto-enrich, library maintenance |
 
 ### Screen transitions
 
@@ -146,6 +146,8 @@ All frontend I/O goes through `src/lib/tauri.ts` → `invoke()`. In browser dev 
 | `clear_library` | — | `number` | Count removed; blocked if session active |
 | `get_setting` | `key` | `T \| null` | e.g. `themeId`, `rawgApiKey` |
 | `set_setting` | `key`, `value` | `void` | JSON-serialized in SQLite |
+| `get_app_icons` | — | `AppIconState` (`devMode`, `selected`, `icons`) | The Dock/Finder icons this build offers (Classic, the original icon and default, plus 10 more: production art, or DEV MODE art in dev builds) |
+| `set_app_icon` | `id` | `AppIconState` | Whitelisted id; saved (`appIcon`, or `appIconDev` in dev builds) and shown in the Dock and on the `.app` bundle |
 
 ### Sessions & window
 

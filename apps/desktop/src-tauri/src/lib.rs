@@ -49,6 +49,11 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             platform::macos::start_controller_home(app.handle().clone());
+            let icon = modules::settings::use_cases::appearance::selected_app_icon(
+                &*app.state::<AppState>().repo,
+                utils::build_flavor::DEV_MODE,
+            );
+            platform::macos::show_app_icon(app.handle(), icon.id, false);
             modules::storage::use_cases::locations::restore(&app.state::<AppState>().repo);
             modules::launching::use_cases::fixes::restore(&app.state::<AppState>().repo);
             modules::storage::use_cases::queue::restore(&app.state::<AppState>().repo);
@@ -71,6 +76,8 @@ pub fn run() {
             ),
         })
         .invoke_handler(tauri::generate_handler![
+            commands::app_icon::get_app_icons,
+            commands::app_icon::set_app_icon,
             commands::app_update::app_update_check,
             commands::app_update::app_update_install,
             commands::runtimes::windows_compatibility,

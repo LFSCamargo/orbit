@@ -1,3 +1,4 @@
+pub mod appearance;
 pub mod compatibility;
 pub mod compression;
 pub mod general;

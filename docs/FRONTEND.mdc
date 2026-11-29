@@ -62,7 +62,7 @@ Screens are selected in `App.tsx` from `useUiStore((s) => s.screen)`:
 | Search | `SearchPage` | `modules/search/` |
 | Game details | `GameDetailsPage` | `modules/game-details/` — Overview plus Settings (General, Artwork, Launch) |
 | Add game | `AddGamePage` | `modules/imports/` |
-| Settings | `SettingsPage` | `modules/settings/` — General (startup scan, runtime updates, Show onboarding, Xbox Cloud Gaming, metadata keys), Themes, Library, Steam, Game graphics, Compatibility, plus insights |
+| Settings | `SettingsPage` | `modules/settings/` — General (startup scan, runtime updates, Show onboarding, Xbox Cloud Gaming, app icon, metadata keys), Themes, Library, Steam, Game graphics, Compatibility, plus insights |
 
 Every theme renders the single Liquid Glass shell (`themes/MacosShell.tsx`) with its original styling. Game themes change the actual SteamGridDB image logo and hero background, not the palette or layout. `theme.store.ts` loads both assets on explicit game-theme selection and guards against stale asynchronous results. Errors leave the previous selection active. Retired platform/color IDs resolve to Liquid Glass. Custom files remain readable, with legacy text logos suppressed. `useActiveTheme()` (`hooks/useActiveTheme.ts`) returns the active `ThemeDefinition`. `focusRestoreId(screen, gameId)` and `screenEntryFocusId(screen)` in `lib/navigation.ts` resolve controller focus targets for the shell.
 
@@ -108,7 +108,7 @@ src/
       hooks/               # useImportScan (shared Steam/Astris/native scans)
     settings/
       SettingsPage.tsx
-      components/          # ThemeSettings, ApiKeySettings, LibrarySettings, SteamDownloadLocations, SteamLibraryFolders, GeneralPreferences, XboxCloudSettings, SettingsInsights
+      components/          # ThemeSettings, AppIconSettings, ApiKeySettings, LibrarySettings, SteamDownloadLocations, SteamLibraryFolders, GeneralPreferences, XboxCloudSettings, SettingsInsights
     xcloud/                # Xbox Cloud Gaming: device-code modal, catalog tab, hooks (docs/XBOX_CLOUD.md)
     xcloud-player/         # Orbit's own stream player; hooks/useStreamStandDown, keyframePolicy (docs/XBOX_CLOUD.md)
       hooks/               # useSettingsControllerFocus, useThemeStudio, useThemePreviews, useSteamWindowsInstall, useCompatibilitySetup
@@ -173,6 +173,7 @@ src/
     useCursorAutoHide.ts
     useFullscreen.ts
     useActiveTheme.ts      # Active ThemeDefinition from the theme store
+    useAppIcon.ts          # Chosen app icon (get_app_icons / set_app_icon) and its preview for in-app branding
     useSessionEvents.ts    # Listen for session start/stop
     useLaunchProgress.ts   # Steam Windows / Wine launch overlay events
   stores/

@@ -5,7 +5,15 @@ import { RuntimeSettings } from './components/RuntimeSettings'
 import { SettingsInsights } from './components/SettingsInsights'
 import type { ComponentType, ReactNode } from 'react'
 import { clsx } from 'clsx'
-import { HardDrive, LayoutGrid, Library, Monitor, Palette, Play } from 'lucide-react'
+import {
+  AppWindow,
+  HardDrive,
+  LayoutGrid,
+  Library,
+  Monitor,
+  Palette,
+  Play,
+} from 'lucide-react'
 import { SteamIcon } from '@/components/game/SourceIcon'
 import { LiquidGlass } from '@/components/ui/liquid-glass'
 import { useUiStore, type SettingsTab } from '@/stores/ui.store'
@@ -20,6 +28,7 @@ import { SteamLibraryFolders } from '@/modules/settings/components/SteamLibraryF
 import { SteamSettings } from '@/modules/settings/components/SteamSettings'
 import { StorageSettings } from '@/modules/settings/components/storage/StorageSettings'
 import { ThemeSettings } from '@/modules/settings/components/ThemeSettings'
+import { AppIconSettings } from '@/modules/settings/components/AppIconSettings'
 import { GeneralPreferences } from '@/modules/settings/components/GeneralPreferences'
 import { XboxCloudSettings } from '@/modules/settings/components/XboxCloudSettings'
 import { XBOX_CLOUD_ENABLED } from '@/lib/features'
@@ -126,6 +135,17 @@ export function SettingsPage() {
                       <XboxCloudSettings />
                     </SettingsCard>
                   )}
+                </section>
+                <section className={PANEL} data-testid="settings-app-icon-view">
+                  <div className={PANEL_HEADER}>
+                    <div className={PANEL_TITLE}>
+                      <AppWindow size={20} />
+                      <h2 className={PANEL_H2}>App icon</h2>
+                    </div>
+                  </div>
+                  <SettingsCard>
+                    <AppIconSettings />
+                  </SettingsCard>
                 </section>
                 <section className={PANEL}>
                   <div className={PANEL_HEADER}>

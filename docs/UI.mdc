@@ -38,6 +38,10 @@ Defined in `src/themes/catalog.ts` (`BUILT_IN_THEMES`). `kind` groups them in Se
 
 Game themes use the same packaged logos and backgrounds in the picker and shell, and apply their own palettes. Settings panels span the header width, with narrower side panels framing the scrollable center.
 
+### App icon
+
+Settings → General → **App icon** (`AppIconSettings.tsx`, between General and Metadata & artwork) is a radio grid of the Dock and Finder icons. Every build offers Classic (the original Orbit icon, the default) first, then Obsidian, Prism, Pixel, Glass, Hazard, Synthwave, Boulevard, Crimson, Relic and Overworld; dev builds (`tauri:dev`, `install:macos:dev`) show all eleven with a DEV MODE ribbon, so a dev Orbit never looks like the installed one. Choosing one applies at once and survives quitting. The Home menu and the playing screen show the chosen icon in their header. Picker previews are 160 px WebP files in `src/assets/app-icons/<pack>/`; the full icons live in `src-tauri/icons/app-icons/<pack>/`.
+
 ### Branding
 
 - `ThemeBrand` (`src/themes/ThemeBrand.tsx`) renders the header logo: `logoImage` → `<img>`, otherwise the Orbit logo image (`src/assets/brand/orbit-logo.png`, a trimmed copy of the landing logo). Legacy text-logo fields are not rendered. Layout uses Tailwind on the component.
