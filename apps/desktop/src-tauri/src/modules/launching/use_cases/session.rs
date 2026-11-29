@@ -193,7 +193,19 @@ impl SessionManager {
         };
 
         let wine_session = runtime.is_some();
-        repo.record_play_start(&session)?;
+        if let Err(error) = repo.record_play_start(&session) {
+            crate::platform::macos::take_back_xinput_pads();
+            if let Some(handle) = runtime.as_mut() {
+                let _ = handle.stop();
+            }
+            let message = format!("{error:#}");
+            steps.failed(&message);
+            let _ = app.emit(
+                "game-session-error",
+                serde_json::json!({ "message": message }),
+            );
+            return Err(error);
+        }
         *self.active.lock() = Some(TrackedSession {
             session: session.clone(),
             runtime,
@@ -478,7 +490,10 @@ fn spawn_monitor(app: AppHandle, session_id: String) {
                         "game-session-error",
                         serde_json::json!({"message":error.to_string()}),
                     );
-                    continue;
+                    state
+                        .sessions
+                        .on_process_exit(&app, &state.repo, &session_id, None);
+                    break;
                 }
             }
         }

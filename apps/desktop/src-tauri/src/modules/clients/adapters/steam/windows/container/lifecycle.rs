@@ -206,9 +206,12 @@ pub(crate) fn start_silent_client<F: FnMut(&str)>(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        command
+        let mut child = command
             .spawn()
             .map_err(|_| "Windows Steam could not be started for this game".to_string())?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
     }
     let deadline = Instant::now() + READY_TIMEOUT;
     while Instant::now() < deadline {

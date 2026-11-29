@@ -140,6 +140,16 @@ pub(crate) fn install_windows_steam_inner(app: &AppHandle) -> Result<(), String>
                 .into(),
         );
     }
+    if let Some(mut child) = updater.take() {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    if let Some(mut child) = setup_child.take() {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
     Ok(())
 }
 

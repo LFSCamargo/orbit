@@ -3,13 +3,17 @@ use crate::modules::metadata::helpers::artwork_cache::decode_data_url;
 use crate::themes::files as theme_files;
 use crate::themes::previews::ThemePreview;
 use orbit_images::{optimize_theme, Renderer, Slot};
+use parking_lot::Mutex;
 use serde::Serialize;
 use std::{
     collections::hash_map::DefaultHasher,
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
+
+static SHARED_RENDERER: OnceLock<Mutex<Renderer>> = OnceLock::new();
 
 #[derive(Serialize)]
 pub struct CatalogTheme {
@@ -36,7 +40,6 @@ fn catalog(dir: &Path, cache: &Path) -> Result<Vec<CatalogTheme>, String> {
         return Err("Theme artwork cache must not be a symlink".into());
     }
     let cache = cache.canonicalize().map_err(|err| err.to_string())?;
-    let mut renderer = None;
     Ok(themes
         .into_iter()
         .map(|mut theme| {
@@ -46,16 +49,10 @@ fn catalog(dir: &Path, cache: &Path) -> Result<Vec<CatalogTheme>, String> {
                 hero: None,
             };
             if let Some(branding) = theme.branding.as_mut() {
-                let (full, small) = materialize(
-                    branding.logo_image.take(),
-                    Slot::Logo,
-                    &cache,
-                    &mut renderer,
-                );
+                let (full, small) = materialize(branding.logo_image.take(), Slot::Logo, &cache);
                 branding.logo_image = full;
                 preview.logo = small;
-                let (full, small) =
-                    materialize(branding.wallpaper.take(), Slot::Hero, &cache, &mut renderer);
+                let (full, small) = materialize(branding.wallpaper.take(), Slot::Hero, &cache);
                 branding.wallpaper = full;
                 preview.hero = small;
             }
@@ -93,7 +90,6 @@ fn materialize(
     value: Option<String>,
     slot: Slot,
     cache: &Path,
-    renderer: &mut Option<Renderer>,
 ) -> (Option<String>, Option<String>) {
     let Some(value) = value else {
         return (None, None);
@@ -147,8 +143,9 @@ fn materialize(
         _ => "jpg",
     };
     let full = write_image(cache, &format!("{key}.{full_extension}"), &image.bytes);
-    let preview = renderer
-        .get_or_insert_with(Renderer::new)
+    let preview = SHARED_RENDERER
+        .get_or_init(|| Mutex::new(Renderer::new()))
+        .lock()
         .prepare(&image.bytes, slot)
         .and_then(|(bytes, _)| write_image(cache, &preview_name, &bytes));
     (full, preview)
@@ -238,7 +235,7 @@ mod tests {
         fs::create_dir_all(&cache).unwrap();
         let cache = cache.canonicalize().unwrap();
         let data = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-        let (full, preview) = materialize(Some(data.into()), Slot::Logo, &cache, &mut None);
+        let (full, preview) = materialize(Some(data.into()), Slot::Logo, &cache);
         assert!(preview.is_none());
         assert_eq!(
             fs::read(full.unwrap()).unwrap(),

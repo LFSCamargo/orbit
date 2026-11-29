@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use tauri::State;
+use tauri::{AppHandle, Manager};
 
 use crate::models::SwitchLibraryScan;
 use crate::modules::library::adapters::astris::library::{
@@ -10,15 +10,23 @@ use crate::AppState;
 
 #[tauri::command]
 pub async fn scan_switch_library_folder(
-    state: State<'_, AppState>,
+    app: AppHandle,
     folder: String,
 ) -> Result<SwitchLibraryScan, String> {
-    scan_switch_library(&state.repo, &PathBuf::from(folder))
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_switch_library(&app.state::<AppState>().repo, &PathBuf::from(folder))
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
 pub async fn scan_switch_library_from_library(
-    state: State<'_, AppState>,
+    app: AppHandle,
 ) -> Result<SwitchLibraryScan, String> {
-    scan_library_from_db(&state.repo)
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_library_from_db(&app.state::<AppState>().repo)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }

@@ -1,5 +1,23 @@
 use regex::Regex;
 use std::path::Path;
+use std::sync::OnceLock;
+
+static BRACKET_RE: OnceLock<Option<Regex>> = OnceLock::new();
+static SIZE_SUFFIX_RE: OnceLock<Option<Regex>> = OnceLock::new();
+
+fn bracket_re() -> Option<&'static Regex> {
+    BRACKET_RE
+        .get_or_init(|| Regex::new(r"\[([^\]]+)\]").ok())
+        .as_ref()
+}
+
+fn size_suffix_re() -> Option<&'static Regex> {
+    SIZE_SUFFIX_RE
+        .get_or_init(|| {
+            Regex::new(r"(?i)\s*[\[(]\s*[\d.]+\s*(?:GB|MB|KB|GiB|MiB|KiB|bytes?)\s*[\])]\s*$").ok()
+        })
+        .as_ref()
+}
 
 /// Minimum ROM size when content type is ambiguous (filters language packs, tiny DLC).
 pub const SWITCH_BASE_MIN_BYTES: i64 = 100 * 1024 * 1024;
@@ -22,20 +40,23 @@ pub fn parse_switch_filename(file_name: &str) -> ParsedSwitchFilename {
         .map_or(file_name, |(stem, _)| stem);
 
     let stem = strip_trailing_size_suffix(stem);
-    let bracket_re = Regex::new(r"\[([^\]]+)\]").unwrap();
     let mut title_id = None;
     let mut version = None;
 
-    for capture in bracket_re.captures_iter(&stem) {
-        let inner = capture.get(1).map(|m| m.as_str()).unwrap_or("");
-        if title_id.is_none() && is_title_id(inner) {
-            title_id = Some(inner.to_ascii_uppercase());
-        } else if version.is_none() && looks_like_version(inner) {
-            version = Some(inner.to_string());
+    if let Some(bracket_re) = bracket_re() {
+        for capture in bracket_re.captures_iter(&stem) {
+            let inner = capture.get(1).map(|m| m.as_str()).unwrap_or("");
+            if title_id.is_none() && is_title_id(inner) {
+                title_id = Some(inner.to_ascii_uppercase());
+            } else if version.is_none() && looks_like_version(inner) {
+                version = Some(inner.to_string());
+            }
         }
     }
 
-    let mut cleaned = bracket_re.replace_all(&stem, "").to_string();
+    let mut cleaned = bracket_re()
+        .map(|re| re.replace_all(&stem, "").into_owned())
+        .unwrap_or_else(|| stem.clone());
     cleaned = cleaned
         .replace('_', " ")
         .replace("  ", " ")
@@ -179,7 +200,7 @@ fn classify_switch_content_from_name(stem: &str, version: Option<&str>) -> Strin
 }
 
 fn extract_title_id(stem: &str) -> Option<String> {
-    let bracket_re = Regex::new(r"\[([^\]]+)\]").unwrap();
+    let bracket_re = bracket_re()?;
     for capture in bracket_re.captures_iter(stem) {
         let inner = capture.get(1).map(|m| m.as_str()).unwrap_or("");
         if is_title_id(inner) {
@@ -198,9 +219,10 @@ fn is_switch_update_version(version: Option<&str>) -> bool {
 }
 
 fn strip_trailing_size_suffix(stem: &str) -> String {
-    let re =
-        Regex::new(r"(?i)\s*[\[(]\s*[\d.]+\s*(?:GB|MB|KB|GiB|MiB|KiB|bytes?)\s*[\])]\s*$").unwrap();
-    re.replace(stem, "").trim().to_string()
+    match size_suffix_re() {
+        Some(re) => re.replace(stem, "").trim().to_string(),
+        None => stem.trim().to_string(),
+    }
 }
 
 fn is_title_id(value: &str) -> bool {
@@ -224,7 +246,7 @@ pub fn switch_rom_stem(path: &Path) -> Option<String> {
 
 /// Pull a human-readable DLC label from bracket segments in a Switch ROM filename.
 pub fn extract_switch_dlc_name(stem: &str) -> Option<String> {
-    let bracket_re = Regex::new(r"\[([^\]]+)\]").unwrap();
+    let bracket_re = bracket_re()?;
     let mut descriptive = Vec::new();
 
     for capture in bracket_re.captures_iter(stem) {

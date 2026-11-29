@@ -110,12 +110,14 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         if version <= current {
             continue;
         }
-        conn.execute_batch(sql)
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(sql)
             .with_context(|| format!("Failed applying migration {version}"))?;
-        conn.execute(
+        tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             rusqlite::params![version, chrono::Utc::now().to_rfc3339()],
         )?;
+        tx.commit()?;
     }
 
     Ok(())

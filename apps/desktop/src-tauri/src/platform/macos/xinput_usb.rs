@@ -11,7 +11,7 @@
 //! the menus get nothing, and Guide stays Home, as with a Bluetooth pad. A macOS game, or Steam for Mac, reads USB pads itself, so
 //! for one the interface is lent (`lend_to_game`) until the game ends.
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -94,17 +94,30 @@ pub fn parse_report(report: &[u8]) -> Option<PadState> {
 }
 
 /// The newest motor speeds the game asked for, low frequency in the low half.
-/// Latest value wins: the writer never queues stale speeds.
+/// Latest value wins: the writer never queues stale speeds and sleeps on a
+/// Condvar when idle instead of waking at 125 Hz.
 #[derive(Default)]
 struct RumbleSlot {
     wanted: AtomicU32,
     stop: AtomicBool,
+    wake_lock: Mutex<()>,
+    wake_cv: Condvar,
 }
 
 impl RumbleSlot {
     fn set(&self, (low, high): (u16, u16)) {
-        self.wanted
-            .store(u32::from(low) | (u32::from(high) << 16), Ordering::Release);
+        let next = u32::from(low) | (u32::from(high) << 16);
+        let prev = self.wanted.swap(next, Ordering::AcqRel);
+        if prev != next {
+            let _guard = self.wake_lock.lock();
+            self.wake_cv.notify_one();
+        }
+    }
+
+    fn signal_stop(&self) {
+        self.stop.store(true, Ordering::Release);
+        let _guard = self.wake_lock.lock();
+        self.wake_cv.notify_one();
     }
 
     /// The speeds to send when they differ from `sent`.
@@ -133,9 +146,16 @@ impl RumbleWriter {
                     let report = rumble_report(wanted as u16, (wanted >> 16) as u16);
                     if handle.write_interrupt(out, &report, WRITE_TIMEOUT).is_ok() {
                         sent = wanted;
+                    } else {
+                        thread::sleep(RUMBLE_TICK);
+                    }
+                    continue;
+                }
+                if let Ok(guard) = shared.wake_lock.lock() {
+                    if !shared.stop.load(Ordering::Acquire) && shared.next(sent).is_none() {
+                        drop(shared.wake_cv.wait(guard));
                     }
                 }
-                thread::sleep(RUMBLE_TICK);
             }
             if sent != 0 {
                 let _ = handle.write_interrupt(out, &rumble_report(0, 0), WRITE_TIMEOUT);
@@ -150,7 +170,7 @@ impl RumbleWriter {
 
 impl Drop for RumbleWriter {
     fn drop(&mut self) {
-        self.slot.stop.store(true, Ordering::Release);
+        self.slot.signal_stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }

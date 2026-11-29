@@ -133,6 +133,9 @@ fn run_all(app: &AppHandle, compress: bool, cancel: &AtomicBool) {
                 crate::modules::compression::adapters::codec(),
                 cancel,
                 &|done, total| {
+                    if cancel.load(Ordering::SeqCst) {
+                        return;
+                    }
                     let mut guard = shown.lock();
                     if guard.1.elapsed() >= EMIT_EVERY || done == total {
                         guard.0.bytes_done = done;

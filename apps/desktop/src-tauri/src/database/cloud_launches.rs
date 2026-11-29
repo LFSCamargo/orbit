@@ -2,7 +2,7 @@
 //! last launch and launch count come from the same history as other games.
 use super::GameRepository;
 use crate::models::GameProvider;
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use rusqlite::params;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,7 +21,7 @@ impl GameRepository {
         provider: &GameProvider,
         at: &str,
     ) -> Result<()> {
-        let mut conn = self.conn.lock().map_err(|_| anyhow!("Library is busy"))?;
+        let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO play_sessions (id, game_id, provider, started_at, ended_at)
@@ -42,7 +42,7 @@ impl GameRepository {
     }
 
     pub fn cloud_launch_stats(&self, game_id: &str) -> Result<Option<CloudLaunchStats>> {
-        let conn = self.conn.lock().map_err(|_| anyhow!("Library is busy"))?;
+        let conn = self.conn.lock();
         let row: (Option<String>, Option<String>, i64) = conn.query_row(
             "SELECT MIN(started_at), MAX(started_at), COUNT(*) FROM play_sessions WHERE game_id = ?1",
             params![game_id],

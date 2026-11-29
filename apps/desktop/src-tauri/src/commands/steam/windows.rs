@@ -17,8 +17,12 @@ use crate::modules::settings::use_cases::general::steamgriddb_api_key;
 use crate::AppState;
 
 #[tauri::command]
-pub fn steam_windows_status(state: State<'_, AppState>) -> Result<SteamWindowsStatus, String> {
-    crate::modules::auth::adapters::steam::account::status(&state.repo)
+pub async fn steam_windows_status(app: AppHandle) -> Result<SteamWindowsStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::modules::auth::adapters::steam::account::status(&app.state::<AppState>().repo)
+    })
+    .await
+    .map_err(|_| "Steam status check stopped".to_string())?
 }
 
 #[tauri::command]
@@ -159,17 +163,22 @@ pub async fn cancel_steam_windows_sign_in(app: AppHandle) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub fn disconnect_steam_windows(state: State<'_, AppState>) -> Result<SteamWindowsStatus, String> {
-    state.steam_library_sync.cancel();
-    let data_dir = crate::utils::paths::app_data_dir();
-    crate::modules::auth::use_cases::accounts::sign_out(
-        "steam",
-        &AuthContext {
-            repo: &state.repo,
-            data_dir: &data_dir,
-        },
-    )?;
-    crate::modules::auth::adapters::steam::account::status(&state.repo)
+pub async fn disconnect_steam_windows(app: AppHandle) -> Result<SteamWindowsStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.steam_library_sync.cancel();
+        let data_dir = crate::utils::paths::app_data_dir();
+        crate::modules::auth::use_cases::accounts::sign_out(
+            "steam",
+            &AuthContext {
+                repo: &state.repo,
+                data_dir: &data_dir,
+            },
+        )?;
+        crate::modules::auth::adapters::steam::account::status(&state.repo)
+    })
+    .await
+    .map_err(|_| "Steam sign-out stopped".to_string())?
 }
 
 #[tauri::command]
@@ -260,9 +269,13 @@ async fn catalog_library(
 
 /// Kept for older callers: queues the title like `enqueue_steam_download`.
 #[tauri::command]
-pub fn download_steam_windows_game(app: AppHandle, app_id: String) -> Result<(), String> {
-    crate::modules::storage::adapters::installer(&crate::models::GameProvider::Steam)?
-        .download(&app, &app_id, None)
+pub async fn download_steam_windows_game(app: AppHandle, app_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::modules::storage::adapters::installer(&crate::models::GameProvider::Steam)?
+            .download(&app, &app_id, None)
+    })
+    .await
+    .map_err(|_| "Steam download failed to start".to_string())?
 }
 
 #[tauri::command]
@@ -328,17 +341,22 @@ pub async fn play_steam_windows_game(
 /// Steam's controller support for an owned title (`full`, `partial`,
 /// `none`), from the cached store details; None until they were fetched.
 #[tauri::command]
-pub fn steam_controller_support(
-    state: State<'_, AppState>,
+pub async fn steam_controller_support(
+    app: AppHandle,
     app_id: String,
 ) -> Result<Option<String>, String> {
     if !crate::modules::clients::adapters::steam::common::install::valid_app_id(&app_id) {
         return Err("Steam app id must be a number".into());
     }
-    Ok(
-        crate::modules::library::adapters::steam::windows_library::stored_entries(&state.repo)?
-            .into_iter()
-            .find(|entry| entry.app_id == app_id)
-            .and_then(|entry| entry.controller_support),
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        Ok(
+            crate::modules::library::adapters::steam::windows_library::stored_entries(&state.repo)?
+                .into_iter()
+                .find(|entry| entry.app_id == app_id)
+                .and_then(|entry| entry.controller_support),
+        )
+    })
+    .await
+    .map_err(|_| "Steam controller check stopped".to_string())?
 }

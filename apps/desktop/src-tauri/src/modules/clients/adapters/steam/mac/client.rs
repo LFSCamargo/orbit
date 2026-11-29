@@ -148,10 +148,13 @@ fn spawn_hidden(binary: &Path) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    command
+    let mut child = command
         .spawn()
-        .map(drop)
-        .map_err(|_| "Could not start Steam".to_string())
+        .map_err(|_| "Could not start Steam".to_string())?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 /// Starts Steam for Mac silently unless it already runs. Returns true when
@@ -212,13 +215,20 @@ pub fn quit() {
         .map(|root| client_binary_in(&root))
         .filter(|binary| binary.is_file());
     let asked = binary.is_some_and(|binary| {
-        Command::new(binary)
+        if let Ok(mut child) = Command::new(binary)
             .arg("-shutdown")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .is_ok()
+        {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        } else {
+            false
+        }
     });
     if !asked {
         let _ = Command::new("osascript")

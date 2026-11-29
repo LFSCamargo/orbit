@@ -132,38 +132,50 @@ pub fn schedule(
     });
 }
 
-/// Fills the owned catalog's missing store metadata in the background.
+/// Fills the owned catalog's missing store metadata in the background without blocking IPC.
 pub fn hydrate_if_needed(app: &AppHandle) {
     let state = tauri::Manager::state::<crate::AppState>(app);
-    let Ok(account) = crate::modules::auth::adapters::steam::account::stored_account(&state.repo)
-    else {
-        return;
-    };
-    let Ok(entries) =
-        crate::modules::library::adapters::steam::windows_library::stored_entries(&state.repo)
-    else {
-        return;
-    };
-    let paths = crate::modules::auth::adapters::steam::account::preferences(&state.repo)
-        .map(|prefs| prefs.additional_library_paths)
-        .unwrap_or_default();
-    let installed =
-        crate::modules::clients::adapters::steam::windows::installed_app_ids(&entries, &paths);
-    let entries =
-        crate::modules::library::adapters::steam::catalog::include_installed(entries, &installed);
-    if !crate::modules::library::adapters::steam::catalog::catalog_needs_hydrate(&entries) {
+    if state.steam_catalog_job.load(Ordering::Relaxed) {
         return;
     }
-    let key = crate::modules::settings::use_cases::general::steamgriddb_api_key(&state.repo);
-    schedule(
-        app.clone(),
-        entries,
-        key,
-        installed,
-        Default::default(),
-        false,
-        account,
-    );
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = tauri::Manager::state::<crate::AppState>(&app);
+        if state.steam_catalog_job.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(account) =
+            crate::modules::auth::adapters::steam::account::stored_account(&state.repo)
+        else {
+            return;
+        };
+        let Ok(entries) =
+            crate::modules::library::adapters::steam::windows_library::stored_entries(&state.repo)
+        else {
+            return;
+        };
+        let paths = crate::modules::auth::adapters::steam::account::preferences(&state.repo)
+            .map(|prefs| prefs.additional_library_paths)
+            .unwrap_or_default();
+        let installed =
+            crate::modules::clients::adapters::steam::windows::installed_app_ids(&entries, &paths);
+        let entries = crate::modules::library::adapters::steam::catalog::include_installed(
+            entries, &installed,
+        );
+        if !crate::modules::library::adapters::steam::catalog::catalog_needs_hydrate(&entries) {
+            return;
+        }
+        let key = crate::modules::settings::use_cases::general::steamgriddb_api_key(&state.repo);
+        schedule(
+            app.clone(),
+            entries,
+            key,
+            installed,
+            Default::default(),
+            false,
+            account,
+        );
+    });
 }
 
 #[cfg(test)]

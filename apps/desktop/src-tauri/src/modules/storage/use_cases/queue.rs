@@ -205,23 +205,33 @@ pub fn enqueue(app: &AppHandle, item: QueuedDownload) -> Result<(), String> {
 }
 
 pub fn remove(app: &AppHandle, app_id: &str) {
-    if QUEUE.lock().is_active(app_id) {
+    let (cancel_active, removed_pending) = {
+        let mut queue = QUEUE.lock();
+        if queue.is_active(app_id) {
+            (true, false)
+        } else {
+            (false, queue.remove(app_id))
+        }
+    };
+    if cancel_active {
         crate::modules::storage::adapters::steam::download::cancel_download();
-        return;
-    }
-    if QUEUE.lock().remove(app_id) {
+    } else if removed_pending {
         changed_queue(app);
     }
 }
 
 /// Runs a waiting title next. The running one is paused and waits behind it.
 pub fn start_now(app: &AppHandle, app_id: &str) {
-    let moved = QUEUE.lock().move_to_front(app_id);
+    let (moved, has_active) = {
+        let mut queue = QUEUE.lock();
+        let moved = queue.move_to_front(app_id);
+        (moved, moved && queue.active.is_some())
+    };
     if !moved {
         return;
     }
     changed_queue(app);
-    if QUEUE.lock().active.is_some() {
+    if has_active {
         crate::modules::storage::adapters::steam::download::pause_download();
     }
     ensure_worker(app);

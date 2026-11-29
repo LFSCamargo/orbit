@@ -3,14 +3,23 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::SystemTime;
 
+use parking_lot::Mutex;
 use regex::Regex;
 
 use crate::modules::clients::adapters::steam::common::install::valid_app_id;
 
 const USERDATA_CAP: usize = 8;
 const FILE_CAP: u64 = 8 * 1024 * 1024;
+
+type CachedVdf = (Option<SystemTime>, u64, HashMap<String, SteamPlayRecord>);
+static VDF_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedVdf>>> = OnceLock::new();
+static APP_RE: OnceLock<Option<Regex>> = OnceLock::new();
+static PLAYTIME_RE: OnceLock<Option<Regex>> = OnceLock::new();
+static LAST_PLAYED_RE: OnceLock<Option<Regex>> = OnceLock::new();
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SteamPlayRecord {
@@ -30,35 +39,64 @@ fn load_userdata(steam_root: &Path, map: &mut HashMap<String, SteamPlayRecord>) 
     let Ok(entries) = fs::read_dir(steam_root.join("userdata")) else {
         return;
     };
+    let cache = VDF_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     for entry in entries.flatten().take(USERDATA_CAP) {
         let localconfig = entry.path().join("config/localconfig.vdf");
         let Ok(metadata) = fs::metadata(&localconfig) else {
             continue;
         };
-        if metadata.len() > FILE_CAP {
+        let len = metadata.len();
+        if len > FILE_CAP {
             continue;
         }
-        let Ok(content) = fs::read_to_string(&localconfig) else {
+        let modified = metadata.modified().ok();
+        if let Some((cached_mtime, cached_len, cached_records)) = cache.lock().get(&localconfig) {
+            if *cached_mtime == modified && *cached_len == len {
+                merge_records(map, cached_records.clone());
+                continue;
+            }
+        }
+        let Some(content) = crate::utils::fs::read_text_capped(&localconfig, FILE_CAP) else {
             continue;
         };
-        merge_records(map, parse_localconfig(&content));
+        let parsed = parse_localconfig(&content);
+        cache
+            .lock()
+            .insert(localconfig, (modified, len, parsed.clone()));
+        merge_records(map, parsed);
     }
+}
+
+fn safe_prefix(content: &str, max_bytes: usize) -> &str {
+    if content.len() <= max_bytes {
+        return content;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !content.is_char_boundary(end) {
+        end -= 1;
+    }
+    &content[..end]
 }
 
 pub fn parse_localconfig(content: &str) -> HashMap<String, SteamPlayRecord> {
     let mut map = HashMap::new();
-    let clipped = if content.len() > FILE_CAP as usize {
-        &content[..FILE_CAP as usize]
-    } else {
-        content
-    };
-    let Ok(app_re) = Regex::new(r#""(\d+)"\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}"#) else {
+    let clipped = safe_prefix(content, FILE_CAP as usize);
+    let Some(app_re) = APP_RE
+        .get_or_init(|| Regex::new(r#""(\d+)"\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}"#).ok())
+        .as_ref()
+    else {
         return map;
     };
-    let Ok(playtime_re) = Regex::new(r#""Playtime"\s+"(\d+)""#) else {
+    let Some(playtime_re) = PLAYTIME_RE
+        .get_or_init(|| Regex::new(r#""Playtime"\s+"(\d+)""#).ok())
+        .as_ref()
+    else {
         return map;
     };
-    let Ok(last_played_re) = Regex::new(r#""LastPlayed"\s+"(\d+)""#) else {
+    let Some(last_played_re) = LAST_PLAYED_RE
+        .get_or_init(|| Regex::new(r#""LastPlayed"\s+"(\d+)""#).ok())
+        .as_ref()
+    else {
         return map;
     };
     for capture in app_re.captures_iter(clipped) {

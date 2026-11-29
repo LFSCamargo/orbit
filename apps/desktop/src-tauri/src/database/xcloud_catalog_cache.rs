@@ -2,7 +2,7 @@
 //! Cached entries are browse-only and never library games.
 use super::MetadataCacheRepository;
 use crate::modules::library::adapters::xbox::catalog::XcloudCatalogEntry;
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use rusqlite::params;
 
 impl MetadataCacheRepository {
@@ -13,7 +13,7 @@ impl MetadataCacheRepository {
         entries: &[XcloudCatalogEntry],
         fetched_at: &str,
     ) -> Result<()> {
-        let mut conn = self.conn.lock().map_err(|_| anyhow!("Catalog is busy"))?;
+        let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
         tx.execute(
             "DELETE FROM xcloud_catalog WHERE market = ?1",
@@ -43,7 +43,7 @@ impl MetadataCacheRepository {
     }
 
     pub fn xcloud_catalog(&self, market: &str) -> Result<Vec<XcloudCatalogEntry>> {
-        let conn = self.conn.lock().map_err(|_| anyhow!("Catalog is busy"))?;
+        let conn = self.conn.lock();
         let mut statement = conn.prepare(
             "SELECT entry_json FROM xcloud_catalog WHERE market = ?1 ORDER BY position LIMIT 5000",
         )?;
@@ -62,7 +62,7 @@ impl MetadataCacheRepository {
         market: &str,
         product_id: &str,
     ) -> Result<Option<XcloudCatalogEntry>> {
-        let conn = self.conn.lock().map_err(|_| anyhow!("Catalog is busy"))?;
+        let conn = self.conn.lock();
         let json: Option<String> = conn
             .query_row(
                 "SELECT entry_json FROM xcloud_catalog WHERE market = ?1 AND product_id = ?2",
@@ -74,7 +74,7 @@ impl MetadataCacheRepository {
     }
 
     pub fn xcloud_catalog_fetched_at(&self, market: &str) -> Result<Option<String>> {
-        let conn = self.conn.lock().map_err(|_| anyhow!("Catalog is busy"))?;
+        let conn = self.conn.lock();
         Ok(conn
             .query_row(
                 "SELECT fetched_at FROM xcloud_catalog_fetches WHERE market = ?1",

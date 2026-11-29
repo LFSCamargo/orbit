@@ -1,7 +1,7 @@
 use std::path::Path;
-use std::sync::Mutex;
 
 use anyhow::{Context, Result};
+use parking_lot::Mutex;
 use rusqlite::{params, Connection};
 
 #[derive(Debug, Clone)]
@@ -32,6 +32,9 @@ impl MetadataCacheRepository {
         }
         let conn = Connection::open(path)
             .with_context(|| format!("Failed to open metadata cache at {}", path.display()))?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
+        )?;
         Self::from_connection(conn)
     }
 
@@ -90,14 +93,14 @@ impl MetadataCacheRepository {
     }
 
     pub fn count(&self) -> Result<usize> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         let count: i64 =
             conn.query_row("SELECT COUNT(*) FROM game_metadata", [], |row| row.get(0))?;
         Ok(count as usize)
     }
 
     pub fn get(&self, game_id: &str) -> Result<Option<CachedMetadataRow>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         match conn.query_row(
             "SELECT game_id, tgdb_id, title, summary, release_date, developer, publisher,
                     cover_path, background_path, icon_path, metadata_updated_at
@@ -126,7 +129,7 @@ impl MetadataCacheRepository {
     }
 
     pub fn upsert(&self, row: &CachedMetadataRow) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         conn.execute(
             r#"
             INSERT INTO game_metadata (
@@ -163,7 +166,7 @@ impl MetadataCacheRepository {
     }
 
     pub fn upsert_external_id(&self, game_id: &str, source: &str, external_id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         conn.execute(
             r#"
             INSERT INTO game_external_ids (game_id, source, external_id)
@@ -199,7 +202,7 @@ mod tests {
     #[test]
     fn external_ids_index_exists() {
         let cache = MetadataCacheRepository::open_in_memory().expect("cache");
-        let conn = cache.conn.lock().unwrap();
+        let conn = cache.conn.lock();
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_game_external_ids_game_id'",
@@ -262,7 +265,7 @@ mod tests {
             .upsert_external_id("game-b", "steam", "570")
             .expect("remap steam");
 
-        let conn = cache.conn.lock().unwrap();
+        let conn = cache.conn.lock();
         let external_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM game_external_ids", [], |row| {
                 row.get(0)

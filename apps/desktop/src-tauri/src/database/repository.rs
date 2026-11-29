@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
+use parking_lot::Mutex;
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
 use uuid::Uuid;
 
 use crate::database::migrations::run_migrations;
@@ -25,7 +25,9 @@ impl GameRepository {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path).context("Failed to open SQLite database")?;
-        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
+        )?;
         run_migrations(&conn)?;
         crate::database::library_migration::migrate(&conn, path)?;
         crate::database::gamehub_removal::migrate(&conn, path)?;
@@ -46,7 +48,7 @@ impl GameRepository {
     }
 
     pub fn list_games(&self) -> Result<Vec<Game>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             "SELECT id, title, sort_title, provider, platform, source_id, launch_config_json,
                     artwork_json, favorite, hidden, date_added, last_played_at, total_playtime_seconds,
@@ -75,7 +77,7 @@ impl GameRepository {
     }
 
     pub fn get_game(&self, game_id: &str) -> Result<Option<Game>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             "SELECT id, title, sort_title, provider, platform, source_id, launch_config_json,
                     artwork_json, favorite, hidden, date_added, last_played_at, total_playtime_seconds,
@@ -91,13 +93,15 @@ impl GameRepository {
     }
 
     pub fn upsert_imported(&self, imported: &[ImportedGame]) -> Result<UpsertResult> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
         let mut upserted = 0usize;
         let mut new_game_ids = Vec::new();
         let mut game_ids = Vec::new();
         let now = chrono::Utc::now().to_rfc3339();
-        // O(n) preload: one query for existing rows instead of N SELECTs by stable_key.
-        let mut existing_by_key = load_existing_by_stable_key(&conn)?;
+        // O(n) preload: one query for existing rows instead of N SELECTs by stable_key,
+        // committed in a single transaction (one WAL sync for the whole import batch).
+        let mut existing_by_key = load_existing_by_stable_key(&tx)?;
 
         for game in imported {
             let launch_json = serde_json::to_string(&game.launch_config)?;
@@ -120,7 +124,7 @@ impl GameRepository {
                     existing_description
                 };
 
-                conn.execute(
+                tx.execute(
                     "UPDATE games
                      SET title = ?1,
                          sort_title = ?2,
@@ -157,7 +161,7 @@ impl GameRepository {
                 let mut artwork = game.artwork.clone();
                 materialize_heavy_artwork(&id, &mut artwork);
                 let artwork_json = serde_json::to_string(&artwork)?;
-                conn.execute(
+                tx.execute(
                     "INSERT INTO games (
                         id, stable_key, title, sort_title, provider, platform, source_id,
                         launch_config_json, artwork_json, favorite, hidden, date_added,
@@ -196,6 +200,7 @@ impl GameRepository {
             }
             upserted += 1;
         }
+        tx.commit()?;
 
         Ok(UpsertResult {
             imported: upserted,
@@ -229,7 +234,7 @@ impl GameRepository {
                 });
 
         {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock();
             conn.execute(
                 "INSERT INTO games (
                     id, stable_key, title, sort_title, provider, platform, source_id,
@@ -281,8 +286,9 @@ impl GameRepository {
         let artwork_json = serde_json::to_string(&artwork)?;
 
         {
-            let conn = self.conn.lock().unwrap();
-            conn.execute(
+            let mut conn = self.conn.lock();
+            let tx = conn.transaction()?;
+            tx.execute(
                 "UPDATE games
                  SET title = ?1,
                      sort_title = ?2,
@@ -312,11 +318,12 @@ impl GameRepository {
                 icon: artwork.icon.clone(),
             };
             let override_json = serde_json::to_string(&overrides)?;
-            conn.execute(
+            tx.execute(
                 "INSERT INTO user_overrides (game_id, override_json) VALUES (?1, ?2)
                  ON CONFLICT(game_id) DO UPDATE SET override_json = excluded.override_json",
                 params![game_id, override_json],
             )?;
+            tx.commit()?;
         }
 
         self.get_game(game_id)?
@@ -330,7 +337,7 @@ impl GameRepository {
         description: Option<String>,
         artwork: Option<GameArtwork>,
     ) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         let mut game = {
             let mut stmt = conn.prepare(
                 "SELECT id, title, sort_title, provider, platform, source_id, launch_config_json,
@@ -360,7 +367,7 @@ impl GameRepository {
 
     pub fn toggle_favorite(&self, game_id: &str) -> Result<Game> {
         {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock();
             conn.execute(
                 "UPDATE games SET favorite = CASE favorite WHEN 1 THEN 0 ELSE 1 END WHERE id = ?1",
                 params![game_id],
@@ -373,7 +380,7 @@ impl GameRepository {
     /// Sets a game's square icon only when it has none (store art filled in
     /// later). Returns whether the row changed.
     pub fn fill_missing_icon(&self, game_id: &str, icon: &str) -> Result<bool> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         let json: Option<String> = conn
             .query_row(
                 "SELECT artwork_json FROM games WHERE id = ?1",
@@ -395,7 +402,7 @@ impl GameRepository {
 
     /// Records a measured install size. A game id with no saved row is a no-op.
     pub fn set_install_size(&self, game_id: &str, bytes: i64) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         conn.execute(
             "UPDATE games SET install_size_bytes = ?1 WHERE id = ?2",
             params![bytes, game_id],
@@ -405,7 +412,7 @@ impl GameRepository {
 
     pub fn set_hidden(&self, game_id: &str, hidden: bool) -> Result<Game> {
         {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.conn.lock();
             conn.execute(
                 "UPDATE games SET hidden = ?1 WHERE id = ?2",
                 params![hidden as i64, game_id],
@@ -416,7 +423,7 @@ impl GameRepository {
     }
 
     pub fn delete_game(&self, game_id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         let tx = conn.unchecked_transaction()?;
         tx.execute(
             "DELETE FROM play_sessions WHERE game_id = ?1",
@@ -439,7 +446,7 @@ impl GameRepository {
     }
 
     pub fn clear_library(&self) -> Result<usize> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         let tx = conn.unchecked_transaction()?;
         tx.execute("DELETE FROM play_sessions", [])?;
         tx.execute("DELETE FROM user_overrides", [])?;
@@ -450,7 +457,7 @@ impl GameRepository {
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<serde_json::Value>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         let result: Result<String, _> = conn.query_row(
             "SELECT value_json FROM settings WHERE key = ?1",
             params![key],
@@ -464,7 +471,7 @@ impl GameRepository {
     }
 
     pub fn set_setting(&self, key: &str, value: &serde_json::Value) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         let json = serde_json::to_string(value)?;
         conn.execute(
             "INSERT INTO settings (key, value_json) VALUES (?1, ?2)
@@ -475,7 +482,7 @@ impl GameRepository {
     }
 
     pub fn record_play_start(&self, session: &GameSession) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         conn.execute(
             "INSERT INTO play_sessions (id, game_id, provider, pid, started_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -491,7 +498,7 @@ impl GameRepository {
     }
 
     pub fn record_play_end(&self, session: &GameSession) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock();
         conn.execute(
             "UPDATE play_sessions
              SET ended_at = ?1, exit_code = ?2, stop_reason = ?3, duration_seconds = ?4
@@ -803,7 +810,7 @@ mod tests {
             .expect("create b");
 
         {
-            let conn = repo.conn.lock().unwrap();
+            let conn = repo.conn.lock();
             let override_a = serde_json::to_string(&GameOverrides {
                 title: Some("Alpha Renamed".into()),
                 description: Some("overridden".into()),

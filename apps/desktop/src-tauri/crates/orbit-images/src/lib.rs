@@ -52,7 +52,8 @@ impl Renderer {
                 return (result, gpu.backend.clone());
             }
         }
-        self.gpu = None;
+        // Keep `self.gpu` intact: a single oversized texture falls back to CPU
+        // without permanently disabling GPU acceleration for normal images.
         (resize_cpu(source, size), "cpu".into())
     }
 }

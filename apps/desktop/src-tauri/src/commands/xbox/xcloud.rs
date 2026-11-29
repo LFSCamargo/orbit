@@ -158,13 +158,17 @@ pub fn xbox_sign_out(state: State<'_, AppState>) -> Result<(), String> {
 
 /// Every account provider and whether it is signed in, for Settings.
 #[tauri::command]
-pub fn list_accounts(state: State<'_, AppState>) -> Result<Vec<AccountStatus>, String> {
-    let data_dir = app_data_dir();
-    let ctx = AuthContext {
-        repo: &state.repo,
-        data_dir: &data_dir,
-    };
-    crate::modules::auth::use_cases::accounts::list(&ctx)
+pub async fn list_accounts(app: AppHandle) -> Result<Vec<AccountStatus>, String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let data_dir = app_data_dir();
+        let ctx = AuthContext {
+            repo: &state.repo,
+            data_dir: &data_dir,
+        };
+        crate::modules::auth::use_cases::accounts::list(&ctx)
+    })
+    .await
 }
 
 #[tauri::command]

@@ -280,10 +280,14 @@ impl RuntimeProcess for WineProcess {
                     .spawn()?,
             );
         }
-        if let Some(waiter) = self.waiter.as_mut() {
+        if let Some(mut waiter) = self.waiter.take() {
             match waiter.try_wait()? {
-                None => return Ok(None),
+                None => {
+                    self.waiter = Some(waiter);
+                    return Ok(None);
+                }
                 Some(status) if !status.success() => {
+                    self.finished = true;
                     bail!("Wine server monitoring failed; stop the session before retrying")
                 }
                 Some(_) => {}

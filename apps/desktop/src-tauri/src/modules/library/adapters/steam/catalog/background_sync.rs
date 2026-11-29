@@ -295,9 +295,12 @@ fn run_sync(app: &AppHandle, cancel: &AtomicBool) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if command.spawn().is_err() {
+    let Ok(mut child) = command.spawn() else {
         return;
-    }
+    };
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     let outcome = {
         let mut shutdown = HostShutdown(Some(&host));
         let outcome = wait_for_pics_sync(

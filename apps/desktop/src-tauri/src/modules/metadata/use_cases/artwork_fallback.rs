@@ -1,5 +1,5 @@
 use crate::database::GameRepository;
-use crate::models::{GameArtwork, UpdateGameRequest};
+use crate::models::GameArtwork;
 use crate::modules::metadata::helpers::artwork_cache::{
     cache_artwork_bytes, is_usable_artwork_reference, path_to_string,
 };
@@ -82,14 +82,10 @@ pub fn ensure_import_artwork(repo: &GameRepository, game_id: &str) -> Result<(),
         || artwork.hero != game.artwork.hero
         || artwork.icon != game.artwork.icon
     {
-        repo.update_game(
-            game_id,
-            UpdateGameRequest {
-                artwork: Some(artwork),
-                ..Default::default()
-            },
-        )
-        .map_err(|e| e.to_string())?;
+        // Write to `games` without creating a `user_overrides` row so subsequent
+        // metadata enrichment or re-imports can replace generated fallback art.
+        repo.update_fetched_metadata(game_id, None, None, Some(artwork))
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -120,5 +116,52 @@ mod tests {
         assert_eq!(art.hero.as_deref(), Some(path.as_str()));
         assert_eq!(art.icon.as_deref(), Some(path.as_str()));
         std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn fallback_artwork_does_not_create_user_override_blocking_enrichment() {
+        let repo = GameRepository::open_in_memory().unwrap();
+        let created = repo
+            .create_game(crate::models::CreateGameRequest {
+                title: "Offline Import".into(),
+                provider: crate::models::GameProvider::Manual,
+                platform: crate::models::GamePlatform::Macos,
+                launch_config: crate::models::LaunchConfiguration::OpenUrl {
+                    url: "https://example.com".into(),
+                },
+                artwork: None,
+                description: None,
+                install_size_bytes: None,
+            })
+            .unwrap();
+
+        ensure_import_artwork(&repo, &created.id).unwrap();
+        let after_fallback = repo.get_game(&created.id).unwrap().unwrap();
+        let fallback_path = after_fallback.artwork.cover.clone().unwrap();
+        assert!(fallback_path.ends_with("/fallback.png"));
+
+        repo.update_fetched_metadata(
+            &created.id,
+            None,
+            Some("Enriched summary".into()),
+            Some(GameArtwork {
+                cover: Some("https://cdn.example.com/real-cover.jpg".into()),
+                hero: Some("https://cdn.example.com/real-hero.jpg".into()),
+                logo: None,
+                icon: Some("https://cdn.example.com/real-icon.png".into()),
+            }),
+        )
+        .unwrap();
+
+        let after_enrich = repo.get_game(&created.id).unwrap().unwrap();
+        assert_eq!(
+            after_enrich.artwork.cover.as_deref(),
+            Some("https://cdn.example.com/real-cover.jpg")
+        );
+        assert_eq!(
+            after_enrich.description.as_deref(),
+            Some("Enriched summary")
+        );
+        let _ = std::fs::remove_dir_all(std::path::Path::new(&fallback_path).parent().unwrap());
     }
 }

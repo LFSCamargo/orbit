@@ -1,7 +1,7 @@
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use tauri::State;
+use tauri::{AppHandle, Manager};
 
 use crate::modules::library::adapters::manual::importer::import_manual_path;
 use crate::modules::library::ports::source::GameImporter;
@@ -49,46 +49,45 @@ pub async fn detect_importers() -> Result<Vec<ImporterStatus>, String> {
 }
 
 #[tauri::command]
-pub async fn scan_steam_library(state: State<'_, AppState>) -> Result<ScanResult, String> {
-    let importer = SteamImporter::new(None);
-    let games = importer
-        .discover_games()
-        .await
-        .map_err(|err| err.to_string())?;
-    finalize_scan(&state, games, "steam").await
-}
-
-#[tauri::command]
-pub async fn scan_astris_folder(
-    state: State<'_, AppState>,
-    folder: String,
-) -> Result<ScanResult, String> {
-    let importer = AstrisImporter::new(vec![PathBuf::from(folder)]);
-    let games = importer
-        .discover_games()
-        .await
-        .map_err(|err| err.to_string())?;
-    finalize_scan(&state, games, "astris").await
-}
-
-#[tauri::command]
-pub async fn scan_native_apps(state: State<'_, AppState>) -> Result<ScanResult, String> {
-    let importer = NativeAppImporter::new();
-    let games = importer
-        .discover_games()
-        .await
-        .map_err(|err| err.to_string())?;
-    finalize_scan(&state, games, "native").await
-}
-
-#[tauri::command]
-pub async fn scan_steam_installations(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<ScanResult, String> {
+pub async fn scan_steam_library(app: AppHandle) -> Result<ScanResult, String> {
     let games = tauri::async_runtime::spawn_blocking(move || {
-        use tauri::Manager;
-        let state = app.state::<AppState>();
+        tauri::async_runtime::block_on(SteamImporter::new(None).discover_games())
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    finalize_scan(&app, games, "steam").await
+}
+
+#[tauri::command]
+pub async fn scan_astris_folder(app: AppHandle, folder: String) -> Result<ScanResult, String> {
+    let games = tauri::async_runtime::spawn_blocking(move || {
+        tauri::async_runtime::block_on(
+            AstrisImporter::new(vec![PathBuf::from(folder)]).discover_games(),
+        )
+        .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    finalize_scan(&app, games, "astris").await
+}
+
+#[tauri::command]
+pub async fn scan_native_apps(app: AppHandle) -> Result<ScanResult, String> {
+    let games = tauri::async_runtime::spawn_blocking(move || {
+        tauri::async_runtime::block_on(NativeAppImporter::new().discover_games())
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    finalize_scan(&app, games, "native").await
+}
+
+#[tauri::command]
+pub async fn scan_steam_installations(app: AppHandle) -> Result<ScanResult, String> {
+    let scan_app = app.clone();
+    let games = tauri::async_runtime::spawn_blocking(move || {
+        let state = scan_app.state::<AppState>();
         let runtime =
             crate::modules::clients::adapters::steam::windows::play_wine_binary(&state.repo)
                 .unwrap_or_default();
@@ -113,43 +112,61 @@ pub async fn scan_steam_installations(
     })
     .await
     .map_err(|_| "Windows game discovery stopped".to_string())??;
-    finalize_scan(&state, games, "steam").await
+    finalize_scan(&app, games, "steam").await
 }
 
 #[tauri::command]
-pub async fn import_game_path(
-    state: State<'_, AppState>,
-    path: String,
-) -> Result<ScanResult, String> {
-    let game = import_manual_path(PathBuf::from(path).as_path()).map_err(|err| err.to_string())?;
-    finalize_scan(&state, vec![game], "manual").await
+pub async fn import_game_path(app: AppHandle, path: String) -> Result<ScanResult, String> {
+    let game = tauri::async_runtime::spawn_blocking(move || {
+        import_manual_path(PathBuf::from(path).as_path()).map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    finalize_scan(&app, vec![game], "manual").await
 }
 
 async fn finalize_scan(
-    state: &State<'_, AppState>,
+    app: &AppHandle,
     games: Vec<crate::models::ImportedGame>,
     provider: &str,
 ) -> Result<ScanResult, String> {
-    let upsert =
-        LibrarySyncService::upsert_imported(&state.repo, &games).map_err(|err| err.to_string())?;
+    // O(n) single-pass upsert and batch candidate selection off the Tokio async worker.
+    let prep_app = app.clone();
+    let (upsert, candidates, auto_enrich) = tauri::async_runtime::spawn_blocking(move || {
+        let state = prep_app.state::<AppState>();
+        let upsert = LibrarySyncService::upsert_imported(&state.repo, &games)
+            .map_err(|err| err.to_string())?;
+        let new_ids: HashSet<&String> = upsert.new_game_ids.iter().collect();
+        let all_by_id: HashMap<String, crate::models::Game> = state
+            .repo
+            .list_games()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|g| (g.id.clone(), g))
+            .collect();
+        let candidates: Vec<String> = upsert
+            .game_ids
+            .iter()
+            .filter(|id| {
+                new_ids.contains(id)
+                    || all_by_id.get(*id).is_some_and(|game| {
+                        import_artwork::needs_artwork(&game.artwork)
+                            || crate::modules::metadata::use_cases::enrichment::needs_steam_square(
+                                game,
+                            )
+                    })
+            })
+            .cloned()
+            .collect();
+        let auto_enrich = MetadataEnrichmentService::auto_enrich_enabled(&state.repo);
+        Ok::<_, String>((upsert, candidates, auto_enrich))
+    })
+    .await
+    .map_err(|err| err.to_string())??;
 
     let mut enriched = 0usize;
-    let new_ids: HashSet<&String> = upsert.new_game_ids.iter().collect();
-    let candidates: Vec<String> = upsert
-        .game_ids
-        .iter()
-        .filter(|id| {
-            new_ids.contains(id)
-                || state.repo.get_game(id).ok().flatten().is_some_and(|game| {
-                    import_artwork::needs_artwork(&game.artwork)
-                        || crate::modules::metadata::use_cases::enrichment::needs_steam_square(
-                            &game,
-                        )
-                })
-        })
-        .cloned()
-        .collect();
-    if !candidates.is_empty() && MetadataEnrichmentService::auto_enrich_enabled(&state.repo) {
+    if !candidates.is_empty() && auto_enrich {
+        let state = app.state::<AppState>();
         enriched = MetadataEnrichmentService::enrich_games(
             &state.repo,
             &state.metadata_cache,
@@ -162,11 +179,18 @@ async fn finalize_scan(
         });
     }
 
-    for id in &upsert.game_ids {
-        if let Err(err) = import_artwork::ensure_import_artwork(&state.repo, id) {
-            eprintln!("[orbit] fallback artwork for {id} failed: {err}");
+    let fallback_app = app.clone();
+    let game_ids = upsert.game_ids;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = fallback_app.state::<AppState>();
+        for id in &game_ids {
+            if let Err(err) = import_artwork::ensure_import_artwork(&state.repo, id) {
+                eprintln!("[orbit] fallback artwork for {id} failed: {err}");
+            }
         }
-    }
+    })
+    .await
+    .map_err(|err| err.to_string())?;
 
     Ok(ScanResult {
         imported: upsert.imported,

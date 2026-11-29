@@ -31,13 +31,14 @@ pub async fn list_library_entries(
         let state = app.state::<AppState>();
         let term = query.query.unwrap_or_default();
         search::validate_query(&term)?;
+        let include_cloud_catalog = query.include_cloud_catalog.unwrap_or(false);
         let filter = LibraryFilter {
             term: &term,
             view: View::parse(query.view.as_deref()),
             platform: query.platform.as_deref(),
-            include_cloud_catalog: query.include_cloud_catalog.unwrap_or(false),
+            include_cloud_catalog,
         };
-        let mut entries: Vec<_> = listing::entries(&state)?
+        let mut entries: Vec<_> = listing::entries_with_options(&state, include_cloud_catalog)?
             .into_iter()
             .filter(|entry| filter.keeps(entry))
             .collect();
@@ -115,10 +116,22 @@ pub async fn update_library_entry(
 pub async fn delete_library_entry(app: AppHandle, entry_id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
+        if state.sessions.is_launching() {
+            return Err("Wait for the game launch to finish or cancel it first".into());
+        }
         let entry = listing::entries(&state)?
             .into_iter()
             .find(|e| e.id == entry_id)
             .ok_or("Game not found")?;
+        if let Some(active) = state.sessions.get_active() {
+            if entry
+                .installations
+                .iter()
+                .any(|install| install.game_id == active.game_id)
+            {
+                return Err("Stop the active game before removing it from Orbit".into());
+            }
+        }
         for install in entry.installations {
             state
                 .repo

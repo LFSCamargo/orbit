@@ -54,21 +54,37 @@ pub fn spawn_logged(cmd: &mut Command, log: &Arc<Mutex<File>>) -> Result<Child> 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    drain(child.stdout.take().unwrap(), log.clone());
-    drain(child.stderr.take().unwrap(), log.clone());
+    if let Some(stdout) = child.stdout.take() {
+        drain(stdout, log.clone());
+    }
+    if let Some(stderr) = child.stderr.take() {
+        drain(stderr, log.clone());
+    }
     Ok(child)
 }
 fn drain(mut input: impl Read + Send + 'static, log: Arc<Mutex<File>>) {
     std::thread::spawn(move || {
         let mut buffer = [0; 4096];
+        let mut capped = false;
         while let Ok(n) = input.read(&mut buffer) {
             if n == 0 {
                 break;
             }
+            if capped {
+                continue;
+            }
             if let Ok(mut file) = log.lock() {
                 let used = file.metadata().map(|m| m.len()).unwrap_or(1_048_576);
                 let remaining = 1_048_576u64.saturating_sub(used) as usize;
-                let _ = file.write_all(&buffer[..n.min(remaining)]);
+                if remaining == 0 {
+                    capped = true;
+                    continue;
+                }
+                let to_write = n.min(remaining);
+                let _ = file.write_all(&buffer[..to_write]);
+                if to_write == remaining {
+                    capped = true;
+                }
             }
         }
     });

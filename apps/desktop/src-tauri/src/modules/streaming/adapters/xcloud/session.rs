@@ -238,22 +238,38 @@ pub fn state(session_dir: &Path) -> Result<StreamState, String> {
         return Err("Xbox Cloud Gaming stopped answering".into());
     }
     let state = parse_state(&response.body)?;
-    if state.state == "ReadyToConnect" && !take_active(|active| Ok(active.connected))? {
-        let user_token = xbox_auth::transfer_token(session_dir)?;
-        let connect = send(
-            Method::POST,
-            &base,
-            &format!("{path}/connect"),
-            &token,
-            Some(&serde_json::json!({ "userToken": user_token.as_str() })),
-        )?;
-        if !(200..300).contains(&connect.status) {
-            return Err("Xbox Cloud Gaming did not accept your account".into());
-        }
-        take_active(|active| {
-            active.connected = true;
-            Ok(())
+    if state.state == "ReadyToConnect" {
+        let should_connect = take_active(|active| {
+            if active.connected {
+                Ok(false)
+            } else {
+                active.connected = true;
+                Ok(true)
+            }
         })?;
+        if should_connect {
+            let connect_res = (|| -> Result<(), String> {
+                let user_token = xbox_auth::transfer_token(session_dir)?;
+                let connect = send(
+                    Method::POST,
+                    &base,
+                    &format!("{path}/connect"),
+                    &token,
+                    Some(&serde_json::json!({ "userToken": user_token.as_str() })),
+                )?;
+                if !(200..300).contains(&connect.status) {
+                    return Err("Xbox Cloud Gaming did not accept your account".into());
+                }
+                Ok(())
+            })();
+            if let Err(err) = connect_res {
+                let _ = take_active(|active| {
+                    active.connected = false;
+                    Ok(())
+                });
+                return Err(err);
+            }
+        }
     }
     Ok(state)
 }
