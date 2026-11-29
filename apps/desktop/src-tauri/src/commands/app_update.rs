@@ -3,7 +3,7 @@
 //! the plugin checks the signature against the public key in
 //! `tauri.conf.json` before anything is installed. Nothing installs on its
 //! own: the launch dialog asks, and installing restarts Orbit.
-use crate::runtimes::manager::SetupProgress;
+use crate::modules::compatibility::adapters::wine::manager::SetupProgress;
 use crate::AppState;
 use serde::Serialize;
 use tauri::{ipc::Channel, AppHandle, Manager};
@@ -44,6 +44,10 @@ fn same_release(offered: &str, found: &str) -> Result<(), String> {
 /// A newer Orbit release, or `None` when Orbit is current.
 #[tauri::command]
 pub async fn app_update_check(app: AppHandle) -> Result<Option<AppUpdate>, String> {
+    // A dev build would be replaced by the production release.
+    if crate::utils::build_flavor::DEV_MODE {
+        return Ok(None);
+    }
     let updater = app.updater().map_err(|e| e.to_string())?;
     let update = updater.check().await.map_err(|e| e.to_string())?;
     Ok(update.as_ref().map(describe))
@@ -57,6 +61,9 @@ pub async fn app_update_install(
     version: String,
     on_progress: Channel<SetupProgress>,
 ) -> Result<(), String> {
+    if crate::utils::build_flavor::DEV_MODE {
+        return Err("Dev builds of Orbit do not update themselves".into());
+    }
     {
         let state = app.state::<AppState>();
         if state.sessions.get_active().is_some() || state.sessions.is_launching() {

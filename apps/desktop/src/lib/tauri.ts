@@ -21,6 +21,7 @@ import type {
 import type { StorageOverview } from '@/types/storage'
 import type { CompressionStatus } from '@/types/compression'
 import type { InstallSize } from '@/types/library'
+import type { AppIconState } from '@/types/appIcon'
 async function run<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauriRuntime()) {
     return mockInvoke<T>(cmd, args)
@@ -282,6 +283,16 @@ export async function orbitWineStatus(): Promise<
   import('@/types/runtime').OrbitWineStatus | null
 > {
   return run('orbit_wine_status')
+}
+
+/** The app icons this build offers and the chosen one. */
+export async function getAppIcons(): Promise<AppIconState> {
+  return run<AppIconState>('get_app_icons')
+}
+
+/** Saves the app icon and shows it in the Dock and on Orbit.app. */
+export async function setAppIcon(id: string): Promise<AppIconState> {
+  return run<AppIconState>('set_app_icon', { id })
 }
 
 /** A newer Orbit release, with its release notes, or null. */
@@ -731,6 +742,19 @@ export function xcloudStreamPlaying(playing: boolean) {
 }
 
 /** Whether the linked account can stream in Orbit's player, and from where. */
+/** Settings → Xbox → Cloud settings. */
+export function getCloudStreamSettings() {
+  return run<import('@/types/xcloud').CloudStreamSettings>('xcloud_stream_settings')
+}
+
+export function setCloudStreamSettings(
+  settings: import('@/types/xcloud').CloudStreamSettings,
+) {
+  return run<import('@/types/xcloud').CloudStreamSettings>('set_xcloud_stream_settings', {
+    settings,
+  })
+}
+
 export function xcloudStreamStatus() {
   return run<import('@/types/xcloud').XcloudStreamStatus>('xcloud_stream_status')
 }

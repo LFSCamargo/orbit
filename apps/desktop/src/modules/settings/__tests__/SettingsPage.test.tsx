@@ -19,6 +19,9 @@ vi.mock('@/hooks/useActiveTheme', () => ({
 vi.mock('@/modules/settings/components/ThemeSettings', () => ({
   ThemeSettings: () => <div>Theme settings view</div>,
 }))
+vi.mock('@/modules/settings/components/AppIconSettings', () => ({
+  AppIconSettings: () => <div>App icon picker</div>,
+}))
 vi.mock('@/modules/settings/components/ApiKeySettings', () => ({
   ApiKeySettings: () => <div>API settings view</div>,
 }))
@@ -30,6 +33,9 @@ vi.mock('@/modules/settings/components/SteamDownloadLocations', () => ({
 }))
 vi.mock('@/modules/settings/components/SteamLibraryFolders', () => ({
   SteamLibraryFolders: () => <div>Steam library folders</div>,
+}))
+vi.mock('@/modules/settings/components/XboxCloudStreamSettings', () => ({
+  XboxCloudStreamSettings: () => <div>Cloud stream settings view</div>,
 }))
 vi.mock('@/modules/settings/components/XboxCloudSettings', () => ({
   XboxCloudSettings: () => <div>Xbox settings view</div>,
@@ -61,6 +67,8 @@ describe('SettingsPage tabs', () => {
     expect(screen.getByRole('button', { name: 'Steam' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Game graphics' })).toBeInTheDocument()
     expect(screen.getByText('API settings view')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'App icon' })).toBeInTheDocument()
+    expect(screen.getByText('App icon picker')).toBeInTheDocument()
     expect(screen.getByText('Liquid Glass')).toBeInTheDocument()
     expect(screen.queryByText('Theme settings view')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Appearance' })).not.toBeInTheDocument()
@@ -73,8 +81,25 @@ describe('SettingsPage tabs', () => {
     expect(themes).toHaveAttribute('aria-pressed', 'true')
     expect(general).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByText('Theme settings view')).toBeInTheDocument()
+    expect(screen.queryByText('App icon picker')).not.toBeInTheDocument()
     expect(screen.queryByText('API settings view')).not.toBeInTheDocument()
     expect(useUiStore.getState().settingsTab).toBe('themes')
+  })
+
+  it('keeps Xbox Cloud Gaming in its own Xbox tab, not in General', () => {
+    render(<SettingsPage />)
+    expect(screen.queryByText('Xbox settings view')).not.toBeInTheDocument()
+
+    const xbox = screen.getByRole('button', { name: 'Xbox' })
+    fireEvent.click(xbox)
+
+    expect(xbox).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('heading', { name: 'Xbox' })).toBeInTheDocument()
+    expect(screen.getByText('Xbox settings view')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Cloud settings' })).toBeInTheDocument()
+    expect(screen.getByText('Cloud stream settings view')).toBeInTheDocument()
+    expect(screen.queryByText('API settings view')).not.toBeInTheDocument()
+    expect(useUiStore.getState().settingsTab).toBe('xbox')
   })
 
   it('restores the active tab after leaving and reopening settings', () => {

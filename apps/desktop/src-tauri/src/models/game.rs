@@ -72,7 +72,7 @@ impl GamePlatform {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum LaunchConfiguration {
     Wine {
-        profile: crate::runtimes::WineProfile,
+        profile: crate::modules::compatibility::adapters::wine::WineProfile,
     },
     OpenFile {
         #[serde(rename = "filePath")]

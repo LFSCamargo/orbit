@@ -3,9 +3,13 @@ use std::path::Path;
 
 use tauri::{AppHandle, Manager};
 
-use crate::runtimes::{self, components, selections};
-use crate::services::storage::{self, ScanContext, StorageOverview};
-use crate::services::{install_roots, steam_catalog, steam_windows, uninstall};
+use crate::modules::compatibility::adapters::wine::{self as runtimes};
+use crate::modules::compatibility::use_cases::components;
+use crate::modules::compatibility::use_cases::components::selections;
+use crate::modules::library::adapters::steam::catalog as steam_catalog;
+use crate::modules::storage::adapters::steam::uninstall;
+use crate::modules::storage::use_cases::disk::{self as storage, ScanContext, StorageOverview};
+use crate::modules::storage::use_cases::roots as install_roots;
 use crate::utils::paths::app_data_dir;
 use crate::AppState;
 
@@ -23,13 +27,16 @@ pub async fn get_storage_overview(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let titles: HashMap<String, String> = steam_windows::stored_entries(&state.repo)?
-            .into_iter()
-            .filter(|entry| !steam_catalog::is_placeholder_title(&entry.title, &entry.app_id))
-            .map(|entry| (entry.app_id, entry.title))
-            .collect();
+        let titles: HashMap<String, String> =
+            crate::modules::library::adapters::steam::windows_library::stored_entries(&state.repo)?
+                .into_iter()
+                .filter(|entry| !steam_catalog::is_placeholder_title(&entry.title, &entry.app_id))
+                .map(|entry| (entry.app_id, entry.title))
+                .collect();
         let installed = components::installed_components(&runtimes::root());
-        let games = install_roots::game_roots(&crate::commands::library::entries(&state)?);
+        let games = install_roots::game_roots(
+            &crate::modules::library::use_cases::listing::entries(&state)?,
+        );
         let overview = storage::scan(
             &app_data_dir(),
             &ScanContext {
@@ -81,7 +88,7 @@ pub async fn remove_storage_item(paths: Vec<String>) -> Result<u64, String> {
             .iter()
             .any(|raw| Path::new(raw).starts_with(&steam_dir))
         {
-            crate::services::steam_resident::stop_all_except(None);
+            crate::modules::clients::use_cases::release::release_idle("steam-windows", None);
         }
         let freed = storage::remove_orbit_paths(&paths, &data_dir)?;
         install_roots::forget_measurements();

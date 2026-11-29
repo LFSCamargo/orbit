@@ -77,19 +77,25 @@ Cross-module shared UI → `src/components/`. Module-specific UI stays colocated
 src-tauri/src/
   commands/              # one Tauri command group per file (*.rs)
   database/              # migrations + repository
-  importers/             # one importer per platform
-  launching/             # launcher, process monitor, session
+  modules/<domain>/      # auth, library, metadata, compatibility, storage, compression, settings,
+                         # launching, streaming, clients — each laid out as:
+                         #   ports/ (one trait per file), structs/{ports.rs, adapters.rs},
+                         #   adapters/ (impls; mod.rs = registry), use_cases/, helpers/ (optional)
+  themes/, platform/     # app-wide code that is not a ports-and-adapters domain
   models/                # shared Rust structs
-  services/              # orchestration (library sync, artwork)
   utils/                 # path helpers, filename parsing, size
 ```
 
 | File | Allowed contents |
 | ---- | ---------------- |
 | `commands/*.rs` | Tauri `#[tauri::command]` handlers for one domain |
-| `importers/*.rs` | Single platform importer |
+| `modules/<domain>/ports/*.rs` | One trait per file; never names a provider |
+| `modules/<domain>/structs/ports.rs` | Data the ports exchange |
+| `modules/<domain>/structs/adapters.rs` | Adapter declarations only (structs and fields) |
+| `modules/<domain>/adapters/<adapter>` | One provider or source: its `impl` blocks; `adapters/mod.rs` is the registry |
+| `modules/<domain>/use_cases/*.rs` | What commands call; reaches adapters through the registry |
 | `database/repository.rs` | SQLite access — no launch/process logic |
-| `launching/*.rs` | Process lifecycle only |
+| `modules/launching/**` | Process lifecycle only |
 
 ```rust
 // ❌ BAD — command file mixes DB, import, and launch
@@ -146,6 +152,6 @@ group, importer, service concern, or adapter.
 When creating or editing under `apps/*/src/` or `apps/desktop/src-tauri/src/`:
 
 1. **Match layout** — use the canonical folder tree above.
-2. **Split before merge** — new screen → `modules/`; new command group → `commands/`; new importer → `importers/`.
+2. **Split before merge** — new screen → `modules/`; new command group → `commands/`; new provider or source → an adapter in `modules/<domain>/`.
 3. **Run gates** — `bun run typecheck`, `bun run test:rust` (Rust), `bun run test:e2e` (UI).
 4. **Update docs** — README architecture section or `docs/THEMES.md` if structure or theme contract changed.

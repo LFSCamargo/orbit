@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use tauri::State;
 
 use crate::models::SwitchLibraryScan;
-use crate::services::switch_library::{
+use crate::modules::library::adapters::astris::library::{
     scan_switch_library, scan_switch_library_from_library as scan_library_from_db,
 };
 use crate::AppState;

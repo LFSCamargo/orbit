@@ -11,7 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "tauri:dev": "tauri dev",
+    "tauri:dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "tauri:build": "CI=true tauri build",
     "typecheck": "tsc --noEmit",
     "test:rust": "cargo test --workspace --manifest-path src-tauri/Cargo.toml",

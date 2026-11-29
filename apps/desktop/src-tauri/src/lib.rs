@@ -1,13 +1,9 @@
-#![allow(dead_code)]
-
 mod commands;
 mod database;
-mod importers;
-mod launching;
 mod models;
+mod modules;
 pub mod platform;
-mod runtimes;
-mod services;
+mod themes;
 mod utils;
 
 use std::sync::Arc;
@@ -17,9 +13,9 @@ use parking_lot::Mutex;
 use tauri::{Manager, RunEvent};
 
 use database::{GameRepository, MetadataCacheRepository};
-use launching::SessionManager;
-use services::steam_login;
-use utils::api_keys::init_env;
+use modules::auth::adapters::steam::login as steam_login;
+use modules::launching::SessionManager;
+use modules::settings::use_cases::general::init_env;
 use utils::paths::{database_path, metadata_cache_path};
 
 pub struct AppState {
@@ -28,7 +24,8 @@ pub struct AppState {
     pub sessions: Arc<SessionManager>,
     pub steam_login: Mutex<steam_login::SteamLoginSession>,
     pub steam_catalog_job: Arc<std::sync::atomic::AtomicBool>,
-    pub steam_library_sync: Arc<services::steam_background_sync::SteamSyncControl>,
+    pub steam_library_sync:
+        Arc<modules::library::adapters::steam::catalog::background_sync::SteamSyncControl>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -36,7 +33,10 @@ pub fn run() {
     init_env();
     let db_path = database_path();
     let repo = Arc::new(GameRepository::open(&db_path).expect("Failed to open Orbit database"));
-    runtimes::retired_components::remove_in(&runtimes::root(), &repo);
+    modules::compatibility::adapters::wine::retired_components::remove_in(
+        &modules::compatibility::adapters::wine::root(),
+        &repo,
+    );
     let metadata_cache = Arc::new(
         MetadataCacheRepository::open(&metadata_cache_path())
             .expect("Failed to open metadata cache database"),
@@ -49,12 +49,19 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             platform::macos::start_controller_home(app.handle().clone());
-            services::install_locations::restore(&app.state::<AppState>().repo);
-            services::game_fixes::restore(&app.state::<AppState>().repo);
-            services::download_queue::restore(&app.state::<AppState>().repo);
+            let icon = modules::settings::use_cases::appearance::selected_app_icon(
+                &*app.state::<AppState>().repo,
+                utils::build_flavor::DEV_MODE,
+            );
+            platform::macos::show_app_icon(app.handle(), icon.id, false);
+            modules::storage::use_cases::locations::restore(&app.state::<AppState>().repo);
+            modules::launching::use_cases::fixes::restore(&app.state::<AppState>().repo);
+            modules::storage::use_cases::queue::restore(&app.state::<AppState>().repo);
             // A hidden Steam for Mac left from an earlier run holds controllers.
-            std::thread::spawn(services::steam_mac_client::release_if_unused);
-            services::network_monitor::start(app.handle().clone());
+            std::thread::spawn(|| {
+                modules::clients::use_cases::release::release_idle("steam-mac", None)
+            });
+            modules::storage::use_cases::network::start(app.handle().clone());
             Ok(())
         })
         .manage(AppState {
@@ -63,9 +70,14 @@ pub fn run() {
             sessions,
             steam_login: Mutex::new(steam_login::SteamLoginSession::new()),
             steam_catalog_job: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            steam_library_sync: Arc::new(services::steam_background_sync::SteamSyncControl::new()),
+            steam_library_sync: Arc::new(
+                modules::library::adapters::steam::catalog::background_sync::SteamSyncControl::new(
+                ),
+            ),
         })
         .invoke_handler(tauri::generate_handler![
+            commands::app_icon::get_app_icons,
+            commands::app_icon::set_app_icon,
             commands::app_update::app_update_check,
             commands::app_update::app_update_install,
             commands::runtimes::windows_compatibility,
@@ -119,64 +131,67 @@ pub fn run() {
             commands::window::hide_orbit_window,
             commands::window::show_orbit_window,
             commands::window::quit_orbit,
-            commands::xbox_cloud::open_xbox_cloud,
-            commands::xcloud::xbox_device_start,
-            commands::xcloud::xbox_device_poll,
-            commands::xcloud::xbox_device_cancel,
-            commands::xcloud::xbox_account_status,
-            commands::xcloud::xbox_sign_out,
-            commands::xcloud::xcloud_stream_status,
-            commands::xcloud::xcloud_stream_start,
-            commands::xcloud::xcloud_stream_state,
-            commands::xcloud::xcloud_stream_sdp,
-            commands::xcloud::xcloud_stream_ice,
-            commands::xcloud::xcloud_stream_keepalive,
-            commands::xcloud::xcloud_stream_stop,
-            commands::xcloud::xcloud_stream_playing,
-            commands::xcloud::list_xcloud_catalog,
-            commands::xcloud::launch_xcloud_game,
-            commands::xcloud::launch_xcloud_library_game,
-            commands::xcloud::save_xcloud_game,
+            commands::xbox::cloud::open_xbox_cloud,
+            commands::xbox::xcloud::xbox_device_start,
+            commands::xbox::xcloud::xbox_device_poll,
+            commands::xbox::xcloud::xbox_device_cancel,
+            commands::xbox::xcloud::xbox_account_status,
+            commands::xbox::xcloud::xbox_sign_out,
+            commands::xbox::xcloud::list_accounts,
+            commands::xbox::xcloud::xcloud_stream_status,
+            commands::xbox::xcloud::xcloud_stream_start,
+            commands::xbox::xcloud::xcloud_stream_state,
+            commands::xbox::xcloud::xcloud_stream_sdp,
+            commands::xbox::xcloud::xcloud_stream_ice,
+            commands::xbox::xcloud::xcloud_stream_keepalive,
+            commands::xbox::xcloud::xcloud_stream_stop,
+            commands::xbox::xcloud::xcloud_stream_playing,
+            commands::xbox::xcloud::xcloud_stream_settings,
+            commands::xbox::xcloud::set_xcloud_stream_settings,
+            commands::xbox::xcloud::list_xcloud_catalog,
+            commands::xbox::xcloud::launch_xcloud_game,
+            commands::xbox::xcloud::launch_xcloud_library_game,
+            commands::xbox::xcloud::save_xcloud_game,
             commands::importers::detect_importers,
-            commands::steam::open_steam_library,
-            commands::steam::install_steam_game,
-            commands::steam_windows::steam_windows_status,
-            commands::steam_windows::steam_windows_preferences,
-            commands::steam_windows::set_steam_windows_preferences,
-            commands::steam_windows::steam_windows_library,
-            commands::steam_windows::begin_steam_windows_password,
-            commands::steam_windows::submit_steam_windows_guard,
-            commands::steam_windows::open_steam_windows_login,
-            commands::steam_windows::place_steam_windows_login,
-            commands::steam_windows::poll_steam_windows_login,
-            commands::steam_windows::start_steam_windows_qr,
-            commands::steam_windows::poll_steam_windows_qr,
-            commands::steam_windows::connect_steam_windows,
-            commands::steam_windows::install_windows_steam,
-            commands::steam_windows::cancel_steam_windows_sign_in,
-            commands::steam_windows::disconnect_steam_windows,
-            commands::steam_windows::refresh_steam_windows_library,
-            commands::steam_windows::retry_steam_catalog_metadata,
-            commands::steam_windows::download_steam_windows_game,
-            commands::steam_windows::cancel_steam_windows_download,
-            commands::downloads::enqueue_steam_download,
-            commands::downloads::repair_steam_game,
-            commands::downloads::get_download_queue,
-            commands::downloads::remove_queued_download,
-            commands::downloads::start_queued_download_now,
-            commands::downloads::pause_active_download,
+            commands::steam::library::open_steam_library,
+            commands::steam::library::install_steam_game,
+            commands::steam::windows::steam_windows_status,
+            commands::steam::windows::steam_windows_preferences,
+            commands::steam::windows::set_steam_windows_preferences,
+            commands::steam::windows::steam_windows_library,
+            commands::steam::windows::begin_steam_windows_password,
+            commands::steam::windows::submit_steam_windows_guard,
+            commands::steam::windows::open_steam_windows_login,
+            commands::steam::windows::place_steam_windows_login,
+            commands::steam::windows::poll_steam_windows_login,
+            commands::steam::windows::start_steam_windows_qr,
+            commands::steam::windows::poll_steam_windows_qr,
+            commands::steam::windows::connect_steam_windows,
+            commands::steam::windows::install_windows_steam,
+            commands::steam::windows::cancel_steam_windows_sign_in,
+            commands::steam::windows::disconnect_steam_windows,
+            commands::steam::windows::refresh_steam_windows_library,
+            commands::steam::windows::retry_steam_catalog_metadata,
+            commands::steam::windows::download_steam_windows_game,
+            commands::steam::windows::cancel_steam_windows_download,
+            commands::steam::downloads::enqueue_steam_download,
+            commands::steam::downloads::repair_steam_game,
+            commands::steam::downloads::get_download_queue,
+            commands::steam::downloads::remove_queued_download,
+            commands::steam::downloads::start_queued_download_now,
+            commands::steam::downloads::pause_active_download,
             commands::network::get_network_stats,
-            commands::steam_windows::steam_controller_support,
-            commands::downloads::list_install_locations,
-            commands::downloads::add_install_location,
-            commands::downloads::remove_install_location,
-            commands::uninstall::uninstall_steam_game,
+            commands::steam::windows::steam_controller_support,
+            commands::steam::downloads::list_install_locations,
+            commands::steam::downloads::add_install_location,
+            commands::steam::downloads::remove_install_location,
+            commands::steam::uninstall::uninstall_steam_game,
             commands::storage::get_storage_overview,
             commands::compression::get_game_compression,
             commands::compression::set_game_compression,
             commands::storage::remove_component,
             commands::storage::remove_storage_item,
-            commands::steam_windows::play_steam_windows_game,
+            commands::steam::windows::play_steam_windows_game,
             commands::importers::scan_steam_library,
             commands::importers::scan_astris_folder,
             commands::importers::scan_native_apps,
@@ -218,8 +233,11 @@ pub fn run() {
                     state.steam_library_sync.cancel();
                     // Nothing of Orbit's keeps running after it quits, except
                     // the Steam a still-running game depends on.
-                    let keep = state.sessions.active_steam_prefix();
-                    services::steam_resident::stop_all_except(keep.as_deref());
+                    let keep = state.sessions.active_host_prefix();
+                    modules::clients::use_cases::release::release_idle(
+                        "steam-windows",
+                        keep.as_deref(),
+                    );
                 }
             }
         });

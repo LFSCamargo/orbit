@@ -5,8 +5,18 @@ import { RuntimeSettings } from './components/RuntimeSettings'
 import { SettingsInsights } from './components/SettingsInsights'
 import type { ComponentType, ReactNode } from 'react'
 import { clsx } from 'clsx'
-import { HardDrive, LayoutGrid, Library, Monitor, Palette, Play } from 'lucide-react'
+import {
+  AppWindow,
+  Gauge,
+  HardDrive,
+  LayoutGrid,
+  Library,
+  Monitor,
+  Palette,
+  Play,
+} from 'lucide-react'
 import { SteamIcon } from '@/components/game/SourceIcon'
+import { XboxIcon } from '@/components/brand/AccountIcons'
 import { LiquidGlass } from '@/components/ui/liquid-glass'
 import { useUiStore, type SettingsTab } from '@/stores/ui.store'
 import { ThemePage } from '@/themes/ThemePage'
@@ -20,8 +30,10 @@ import { SteamLibraryFolders } from '@/modules/settings/components/SteamLibraryF
 import { SteamSettings } from '@/modules/settings/components/SteamSettings'
 import { StorageSettings } from '@/modules/settings/components/storage/StorageSettings'
 import { ThemeSettings } from '@/modules/settings/components/ThemeSettings'
+import { AppIconSettings } from '@/modules/settings/components/AppIconSettings'
 import { GeneralPreferences } from '@/modules/settings/components/GeneralPreferences'
 import { XboxCloudSettings } from '@/modules/settings/components/XboxCloudSettings'
+import { XboxCloudStreamSettings } from '@/modules/settings/components/XboxCloudStreamSettings'
 import { XBOX_CLOUD_ENABLED } from '@/lib/features'
 
 const TABS: {
@@ -33,6 +45,8 @@ const TABS: {
   { id: 'themes', label: 'Themes', icon: Palette },
   { id: 'library', label: 'Library', icon: Library },
   { id: 'steam', label: 'Steam', icon: SteamIcon },
+  // Off with XBOX_CLOUD_ENABLED; a stored 'xbox' tab then opens General.
+  ...(XBOX_CLOUD_ENABLED ? [{ id: 'xbox' as const, label: 'Xbox', icon: XboxIcon }] : []),
   { id: 'graphics', label: 'Game graphics', icon: Monitor },
   { id: 'runtimes', label: 'Compatibility', icon: Play },
   { id: 'storage', label: 'Storage', icon: HardDrive },
@@ -121,11 +135,17 @@ export function SettingsPage() {
                   <SettingsCard>
                     <GeneralPreferences />
                   </SettingsCard>
-                  {XBOX_CLOUD_ENABLED && (
-                    <SettingsCard>
-                      <XboxCloudSettings />
-                    </SettingsCard>
-                  )}
+                </section>
+                <section className={PANEL} data-testid="settings-app-icon-view">
+                  <div className={PANEL_HEADER}>
+                    <div className={PANEL_TITLE}>
+                      <AppWindow size={20} />
+                      <h2 className={PANEL_H2}>App icon</h2>
+                    </div>
+                  </div>
+                  <SettingsCard>
+                    <AppIconSettings />
+                  </SettingsCard>
                 </section>
                 <section className={PANEL}>
                   <div className={PANEL_HEADER}>
@@ -188,6 +208,39 @@ export function SettingsPage() {
             )}
 
             {tab === 'steam' && <SteamSettings />}
+
+            {tab === 'xbox' && (
+              <div className={SETTINGS_VIEW} data-testid="settings-xbox-view">
+                <section className={PANEL}>
+                  <div className={PANEL_HEADER}>
+                    <div className={PANEL_TITLE}>
+                      <XboxIcon size={20} />
+                      <h2 className={PANEL_H2}>Xbox</h2>
+                    </div>
+                    <p className="m-0 text-[13px] font-normal leading-[1.6] text-orbit-muted">
+                      Your Microsoft account and Xbox Cloud Gaming.
+                    </p>
+                  </div>
+                  <SettingsCard>
+                    <XboxCloudSettings />
+                  </SettingsCard>
+                </section>
+                <section className={PANEL} data-testid="settings-cloud-stream-view">
+                  <div className={PANEL_HEADER}>
+                    <div className={PANEL_TITLE}>
+                      <Gauge size={20} />
+                      <h2 className={PANEL_H2}>Cloud settings</h2>
+                    </div>
+                    <p className="m-0 text-[13px] font-normal leading-[1.6] text-orbit-muted">
+                      How cloud games stream in Orbit’s player.
+                    </p>
+                  </div>
+                  <SettingsCard>
+                    <XboxCloudStreamSettings />
+                  </SettingsCard>
+                </section>
+              </div>
+            )}
 
             {tab === 'library' && (
               <div className={SETTINGS_VIEW} data-testid="settings-library-view">

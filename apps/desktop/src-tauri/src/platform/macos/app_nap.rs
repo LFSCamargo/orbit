@@ -1,6 +1,7 @@
 //! Keeps Orbit out of App Nap while a game plays. Orbit is minimized then,
 //! and macOS throttles a background app's timers and threads: the dongle
 //! reader (`xinput_usb`) ran late, so games got delayed and stuck input.
+//! Cloud streams hold one too (`stream_activity`).
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
@@ -9,8 +10,15 @@ use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 pub struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 
 pub fn hold(reason: &str) -> Awake {
-    let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
-        | NSActivityOptions::LatencyCritical;
+    hold_with(
+        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
+            | NSActivityOptions::LatencyCritical,
+        reason,
+    )
+}
+
+/// An activity with these options (see `stream_activity`).
+pub fn hold_with(options: NSActivityOptions, reason: &str) -> Awake {
     let info = NSProcessInfo::processInfo();
     Awake(info.beginActivityWithOptions_reason(options, &NSString::from_str(reason)))
 }

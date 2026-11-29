@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { clsx } from 'clsx'
 import { Loader2, Menu } from 'lucide-react'
 import { requestFullscreen } from '@/hooks/useFullscreen'
 import { useUiStore } from '@/stores/ui.store'
@@ -7,6 +8,8 @@ import { runStream, type StreamStatus } from './runStream'
 import { createXcloudPeer } from './xcloudPeer'
 import { useStreamStandDown } from './hooks/useStreamStandDown'
 import type { GamepadFrame } from './inputPacket'
+import { StreamDiagnostics } from './components/StreamDiagnostics'
+import { useCloudStreamSettings } from '@/modules/xcloud/hooks/useCloudStreamSettings'
 
 const STATUS_TEXT: Record<Exclude<StreamStatus, 'playing'>, string> = {
   starting: 'Starting the game…',
@@ -46,6 +49,7 @@ function PlayerSurface({ productId, title }: { productId: string; title: string 
   const [status, setStatus] = useState<StreamStatus>('starting')
   const [error, setError] = useState('')
   const [chrome, setChrome] = useState(true)
+  const { settings } = useCloudStreamSettings()
   useStreamStandDown(paused)
 
   const leave = () => {
@@ -121,6 +125,13 @@ function PlayerSurface({ productId, title }: { productId: string; title: string 
     [],
   )
 
+  // Cloud settings apply to the running stream as they change.
+  useEffect(() => {
+    if (!settings) return
+    peerRef.current?.setRumble(settings.rumble)
+    peerRef.current?.setSmoothing(settings.smoothing)
+  }, [settings])
+
   // Paused: keep the connection, hide and mute the stream, stop input.
   useEffect(() => {
     peerRef.current?.setPaused(paused)
@@ -167,9 +178,17 @@ function PlayerSurface({ productId, title }: { productId: string; title: string 
         ref={videoRef}
         autoPlay
         playsInline
-        className="size-full object-contain"
+        className={clsx(
+          'size-full',
+          settings?.videoFit === 'fill' ? 'object-cover' : 'object-contain',
+        )}
         aria-label={`${title} stream`}
       />
+      {settings?.showDiagnostics && status === 'playing' && !paused && (
+        <StreamDiagnostics
+          read={() => peerRef.current?.stats() ?? Promise.resolve(null)}
+        />
+      )}
       {(status !== 'playing' || error) && (
         <div className="absolute inset-0 grid place-items-center bg-black/70">
           <div className="grid max-w-md justify-items-center gap-3 px-6 text-center">

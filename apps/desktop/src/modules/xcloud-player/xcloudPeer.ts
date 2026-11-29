@@ -18,6 +18,8 @@ import {
 } from './inputPacket'
 import { teredoEndpoint } from './teredo'
 import { keyframeDue, STALL_MS } from './keyframePolicy'
+import { applySmoothing } from './smoothing'
+import type { StreamSmoothing } from '@/types/xcloud'
 
 const INPUT_INTERVAL_MS = 16
 const ICE_GATHER_TIMEOUT_MS = 3000
@@ -38,6 +40,11 @@ export interface XcloudPeer {
   addRemoteCandidates: (candidates: XcloudIceCandidate[]) => Promise<void>
   /** While paused the game gets a released pad and no further input. */
   setPaused: (paused: boolean) => void
+  /** Cloud settings, applied to the running stream. */
+  setRumble: (on: boolean) => void
+  setSmoothing: (mode: StreamSmoothing) => void
+  /** The connection's WebRTC stats, for the diagnostics overlay. */
+  stats: () => Promise<RTCStatsReport>
   close: () => void
 }
 
@@ -84,10 +91,17 @@ export function createXcloudPeer(
   let timings: VideoFrameTiming[] = []
   let lastVideoFrameAt: number | null = null
   let lastKeyframeRequestAt = 0
+  let videoReceiver: RTCRtpReceiver | null = null
+  let smoothing: StreamSmoothing = 'lowLatency'
+  let rumble = true
 
   pc.addTransceiver('audio', { direction: 'sendrecv' })
   preferH264(pc.addTransceiver('video', { direction: 'recvonly' }))
   pc.ontrack = (event) => {
+    if (event.track.kind === 'video') {
+      videoReceiver = event.receiver
+      applySmoothing(videoReceiver, smoothing)
+    }
     media.addTrack(event.track)
     if (video.srcObject !== media) video.srcObject = media
     void video.play().catch(() => undefined)
@@ -157,7 +171,7 @@ export function createXcloudPeer(
   input.onmessage = (event) => {
     if (!(event.data instanceof ArrayBuffer) || event.data.byteLength < 13) return
     const view = new DataView(event.data)
-    if (view.getUint8(0) !== REPORT.vibration) return
+    if (!rumble || view.getUint8(0) !== REPORT.vibration) return
     const pad = navigator.getGamepads?.().find((entry) => entry?.connected)
     const actuator = (
       pad as (Gamepad & { vibrationActuator?: GamepadHapticActuator }) | undefined
@@ -357,6 +371,16 @@ export function createXcloudPeer(
       // Coming back from the menu starts from a clean picture.
       if (paused && !next) requestKeyframe()
       paused = next
+    },
+    setRumble(on) {
+      rumble = on
+    },
+    setSmoothing(mode) {
+      smoothing = mode
+      if (videoReceiver) applySmoothing(videoReceiver, mode)
+    },
+    stats() {
+      return pc.getStats()
     },
     close() {
       if (closed) return

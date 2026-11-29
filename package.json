@@ -28,6 +28,7 @@
     "format:check": "prettier --check .",
     "knip": "knip",
     "release:macos": "bash scripts/release-macos.sh",
+    "install:macos:dev": "bash scripts/install-macos-dev.sh",
     "monopipeline": "node scripts/monopipeline.mjs",
     "sync:skills": "bash scripts/sync-agent-skills.sh",
     "check:skills": "bash scripts/sync-agent-skills.sh --check",

@@ -1,7 +1,7 @@
 use tauri::State;
 
 use crate::models::HomeContentInventory;
-use crate::services::game_content::build_home_content_inventory;
+use crate::modules::library::use_cases::content::build_home_content_inventory;
 use crate::AppState;
 
 #[tauri::command]

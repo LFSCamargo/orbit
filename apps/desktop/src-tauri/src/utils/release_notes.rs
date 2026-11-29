@@ -26,7 +26,10 @@ mod tests {
     #[test]
     fn release_notes_are_plain_bounded_text() {
         assert_eq!(plain_text(None), "");
-        assert_eq!(plain_text(Some("  a\u{0}b\u{1b}[31m\tc \r\nd\n")), "ab[31m\tc \nd");
+        assert_eq!(
+            plain_text(Some("  a\u{0}b\u{1b}[31m\tc \r\nd\n")),
+            "ab[31m\tc \nd"
+        );
         let long = "é".repeat(MAX_CHARS + 10);
         let cut = plain_text(Some(&long));
         assert_eq!(cut.chars().count(), MAX_CHARS + 1);

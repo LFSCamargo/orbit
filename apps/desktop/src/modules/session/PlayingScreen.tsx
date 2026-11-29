@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react'
 import { clsx } from 'clsx'
 import { motion, useReducedMotion } from 'framer-motion'
 import { Play, Square, MoreHorizontal, Clock3 } from 'lucide-react'
-import appIcon from '@/assets/brand/app-icon.png'
 import { Focusable } from '@/components/focus/Focusable'
 import { ProviderBadge } from '@/components/game/ProviderBadge'
 import { SessionArtwork } from '@/components/session/SessionArtwork'
 import { focusManager } from '@/controllers/FocusManager'
 import type { ControllerFamily } from '@/controllers/ControllerMapping'
 import { glyphFor } from '@/controllers/ControllerGlyphs'
+import { useAppIcon } from '@/hooks/useAppIcon'
 import { useGame, useGameActions } from '@/hooks/useGames'
 import { formatPlaytime } from '@/lib/format'
 import { hideOrbitWindow } from '@/lib/tauri'
@@ -33,6 +33,7 @@ export function PlayingScreen({
   session: GameSession
   family: ControllerFamily
 }) {
+  const { preview: appIcon } = useAppIcon()
   const { data: game } = useGame(session.gameId)
   const { stop } = useGameActions()
   const reduce = useReducedMotion()

@@ -6,8 +6,32 @@ import type { SteamWindowsPreferences } from '@/types/steam'
 import { localThemeArtwork } from './bundledArtwork'
 import { isXcloudCommand, mockXcloud, mockXcloudLibraryEntries } from './devMockXcloud'
 import type { Game, GameSession } from '@/types/game'
+import type { AppIconOption, AppIconState } from '@/types/appIcon'
 import type { ThemeDefinition } from '@/themes/types'
 import { BUILT_IN_THEMES, DEFAULT_THEME_ID } from '@/themes/catalog'
+
+const MOCK_APP_ICONS: AppIconOption[] = [
+  { id: 'classic', name: 'Classic' },
+  { id: 'obsidian', name: 'Obsidian' },
+  { id: 'prism', name: 'Prism' },
+  { id: 'pixel', name: 'Pixel' },
+  { id: 'glass', name: 'Glass' },
+  { id: 'hazard', name: 'Hazard' },
+  { id: 'synthwave', name: 'Synthwave' },
+  { id: 'boulevard', name: 'Boulevard' },
+  { id: 'crimson', name: 'Crimson' },
+  { id: 'relic', name: 'Relic' },
+  { id: 'overworld', name: 'Overworld' },
+]
+
+function mockAppIcons(): AppIconState {
+  const selected = settings.get('appIcon')
+  return {
+    devMode: false,
+    selected: typeof selected === 'string' ? selected : 'classic',
+    icons: MOCK_APP_ICONS,
+  }
+}
 
 let steamAccount: string | null = null
 let steamQrPolls = 0
@@ -324,6 +348,16 @@ export async function mockInvoke<T>(
       return null as T
     case 'app_update_check':
       return null as T
+    case 'get_app_icons':
+      return mockAppIcons() as T
+    case 'set_app_icon': {
+      const id = args?.id as string
+      if (!MOCK_APP_ICONS.some((icon) => icon.id === id)) {
+        throw new Error(`Orbit has no app icon called ${id}`)
+      }
+      settings.set('appIcon', id)
+      return mockAppIcons() as T
+    }
     case 'app_update_install':
     case 'install_orbit_wine':
     case 'install_orbit_wine_version':

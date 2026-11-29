@@ -1,4 +1,4 @@
-use crate::services::network_monitor::{self, NetworkStats};
+use crate::modules::storage::use_cases::network::{self as network_monitor, NetworkStats};
 
 /// The latest network sample; later ones arrive as `network-stats` events.
 #[tauri::command]

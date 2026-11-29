@@ -10,7 +10,6 @@ pub struct ParsedSwitchFilename {
     pub sort_title: String,
     pub title_id: Option<String>,
     pub version: Option<String>,
-    pub extension: String,
     pub content_type: String,
 }
 
@@ -18,10 +17,9 @@ pub struct ParsedSwitchFilename {
 /// `Hogwarts Legacy [0100F7E00C70E000][v0].nsp`
 /// Only treat a bracket as Title ID when it contains exactly 16 hex characters.
 pub fn parse_switch_filename(file_name: &str) -> ParsedSwitchFilename {
-    let (stem, extension) = match file_name.rsplit_once('.') {
-        Some((stem, ext)) => (stem, ext.to_ascii_lowercase()),
-        None => (file_name, String::new()),
-    };
+    let stem = file_name
+        .rsplit_once('.')
+        .map_or(file_name, |(stem, _)| stem);
 
     let stem = strip_trailing_size_suffix(stem);
     let bracket_re = Regex::new(r"\[([^\]]+)\]").unwrap();
@@ -52,7 +50,6 @@ pub fn parse_switch_filename(file_name: &str) -> ParsedSwitchFilename {
         title: cleaned,
         title_id,
         version,
-        extension,
         content_type,
     }
 }

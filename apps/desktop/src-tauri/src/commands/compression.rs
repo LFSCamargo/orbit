@@ -1,6 +1,6 @@
 use tauri::{AppHandle, State};
 
-use crate::services::game_compression::job::{self, CompressionStatus};
+use crate::modules::compression::use_cases::job::{self, CompressionStatus};
 use crate::AppState;
 
 /// Whether game compression is on, and the job applying it, if any.

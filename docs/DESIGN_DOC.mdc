@@ -98,7 +98,7 @@ Before any screen, a first run shows onboarding (Welcome → Setup → Account �
 | Search | `search` | Browse the collection on empty search and filter the unified library by title |
 | Game details | `game-details` | Overview, Settings (General / Artwork / Launch), play/install/locate |
 | Add game | `add-game` | Importer detection, scans, manual import |
-| Settings | `settings` | Theme picker + theme studio, SteamGridDB/RAWG keys, auto-enrich, library maintenance |
+| Settings | `settings` | Theme picker + theme studio, app icon picker, SteamGridDB/RAWG keys, auto-enrich, library maintenance |
 
 ### Screen transitions
 
@@ -146,12 +146,14 @@ All frontend I/O goes through `src/lib/tauri.ts` → `invoke()`. In browser dev 
 | `clear_library` | — | `number` | Count removed; blocked if session active |
 | `get_setting` | `key` | `T \| null` | e.g. `themeId`, `rawgApiKey` |
 | `set_setting` | `key`, `value` | `void` | JSON-serialized in SQLite |
+| `get_app_icons` | — | `AppIconState` (`devMode`, `selected`, `icons`) | The Dock/Finder icons this build offers (Classic, the original icon and default, plus 10 more: production art, or DEV MODE art in dev builds) |
+| `set_app_icon` | `id` | `AppIconState` | Whitelisted id; saved (`appIcon`, or `appIconDev` in dev builds) and shown in the Dock and on the `.app` bundle |
 
 ### Sessions & window
 
 | Command | Args | Returns | Notes |
 | ------- | ---- | ------- | ----- |
-| `launch_game` | `gameId` | `GameSession` | Spawns process via `launching/`. Emits `game-launch-progress` through Wine/Steam Windows startup stages so the overlay can show which step failed. Every container title warms existing shader caches before spawn and reports byte-based cache progress in the graphics stage. |
+| `launch_game` | `gameId` | `GameSession` | Spawns process via `modules/launching/`. Emits `game-launch-progress` through Wine/Steam Windows startup stages so the overlay can show which step failed. Every container title warms existing shader caches before spawn and reports byte-based cache progress in the graphics stage. |
 | `stop_game` | `sessionId` | `GameSession` | User-initiated stop |
 | `get_active_session` | — | `GameSession \| null` | |
 | `set_window_fullscreen` | `fullscreen` | `void` | |
@@ -159,7 +161,9 @@ All frontend I/O goes through `src/lib/tauri.ts` → `invoke()`. In browser dev 
 | `show_orbit_window` | — | `void` | After session ends |
 | `open_xbox_cloud` | — | `void` | Opens or focuses the Xbox Cloud Gaming window (xbox.com/play, no IPC, navigation allowlist). Gated by `XBOX_CLOUD_ENABLED`. |
 | `xbox_device_start` / `xbox_device_poll` / `xbox_device_cancel` | — | start / poll | Microsoft device-code sign-in; see `docs/XBOX_CLOUD.md`. |
+| `xcloud_stream_settings` / `set_xcloud_stream_settings` | — / `settings: CloudStreamSettings` | `CloudStreamSettings` | Settings → Xbox → Cloud settings (overlay, stream priority, display sleep, smoothing, rumble, picture); see `docs/XBOX_CLOUD.md`. |
 | `xbox_account_status` / `xbox_sign_out` | — | `XboxAccount \| null` / `void` | Linked account from disk; sign out deletes it. |
+| `list_accounts` | — | `AccountStatus[]` (`provider`, `label`, `signedIn`, `accountName`) | Every account provider (Steam, Xbox) through the auth port, for Settings. Never returns tokens. |
 | `list_xcloud_catalog` | `refresh?` | `XcloudCatalog` | Cached cloud catalog (24 h) with library links. Never adds games. |
 | `launch_xcloud_game` / `launch_xcloud_library_game` | `productId` / `gameId` | `Game` | Opens xbox.com/play; first successful launch adds the title to Installed. |
 

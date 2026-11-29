@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { clsx } from 'clsx'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Home, LayoutGrid, LogOut, Play, Settings, Square, Undo2, X } from 'lucide-react'
-import appIcon from '@/assets/brand/app-icon.png'
 import { XboxIcon } from '@/components/brand/AccountIcons'
 import { Focusable } from '@/components/focus/Focusable'
 import type { ControllerFamily } from '@/controllers/ControllerMapping'
 import { glyphFor } from '@/controllers/ControllerGlyphs'
+import { useAppIcon } from '@/hooks/useAppIcon'
 import { useModalFocus } from '@/hooks/useModalFocus'
 import { useOverlayBack } from '@/controllers/overlayStack'
 import { useGame, useGameActions } from '@/hooks/useGames'
@@ -35,6 +35,7 @@ const sessionActionClass = clsx(
 )
 
 export function HomeMenuModal({ family }: { family: ControllerFamily }) {
+  const { preview: appIcon } = useAppIcon()
   const open = useUiStore((s) => s.homeMenuOpen)
   const closeHomeMenu = useUiStore((s) => s.closeHomeMenu)
   const setScreen = useUiStore((s) => s.setScreen)

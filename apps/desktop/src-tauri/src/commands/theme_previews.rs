@@ -1,4 +1,4 @@
-use crate::services::theme_previews::{self, ThemePreview};
+use crate::themes::previews::{self as theme_previews, ThemePreview};
 use tauri::{ipc::Channel, Manager};
 
 static PREPARATION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);

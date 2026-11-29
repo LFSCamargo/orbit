@@ -84,7 +84,7 @@ A phase fails only when every scan in it did; both of the first two failing is t
 
 ## Xbox Cloud Gaming window
 
-Opened from Settings → General (`XboxCloudSettings`); once opened, `xboxCloudConnected` adds it to the Home menu. Playing a catalog game does not use this window: it streams in Orbit's own player (`docs/XBOX_CLOUD.md`).
+Opened from Settings → Xbox (`XboxCloudSettings`); once opened, `xboxCloudConnected` adds it to the Home menu. Playing a catalog game does not use this window: it streams in Orbit's own player (`docs/XBOX_CLOUD.md`).
 
 `open_xbox_cloud` (`commands/xbox_cloud.rs`) opens or focuses a `xbox-cloud` window on `https://www.xbox.com/play` with a Safari user agent (the site gates on Safari). It gets no Tauri capability (`capabilities/default.json` is scoped to `main`), so the remote page cannot call Orbit. Navigation is limited to HTTPS Xbox and Microsoft sign-in hosts (`allowed_navigation`, subdomains included, lookalikes rejected); any other link opens in the default browser. Sign-in happens on Microsoft's page; Orbit stores no Xbox credentials.
 

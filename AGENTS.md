@@ -21,20 +21,20 @@ Apps never import from each other.
 
 Desktop paths are relative to `apps/desktop/`.
 
-| Path                    | Role                                                                                                |
-| ----------------------- | --------------------------------------------------------------------------------------------------- |
-| `src/app`               | App shell, providers, screen routing only                                                           |
-| `src/modules/<name>`    | Route-level pages with colocated `components/` and `hooks/`                                         |
-| `src/components/<area>` | Reusable cross-module UI, one component per file                                                    |
-| `src/controllers`       | Gamepad and spatial focus, one concern per file                                                     |
-| `src/hooks`, `stores`   | One hook per file; one Zustand store per `*.store.ts`                                               |
-| `src/themes`            | Built-in theme shells, catalog, studio                                                              |
-| `src/lib`               | Pure helpers, Tauri wrappers, formatters                                                            |
-| `src-tauri/src`         | `commands/`, `database/`, `importers/`, `launching/`, `runtimes/`, `models/`, `services/`, `utils/` |
-| `e2e/`                  | Playwright specs                                                                                    |
-| `apps/landing/src`      | `app/` routes, `components/<area>/` one per file, `lib/` release parsing + GitHub fetch             |
-| `scripts/` (root)       | Release, version sync, cleanup, agent skill sync                                                    |
-| `docs/` (root)          | Design, Tauri, frontend, UI, theme, and landing docs                                                |
+| Path                    | Role                                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| `src/app`               | App shell, providers, screen routing only                                               |
+| `src/modules/<name>`    | Route-level pages with colocated `components/` and `hooks/`                             |
+| `src/components/<area>` | Reusable cross-module UI, one component per file                                        |
+| `src/controllers`       | Gamepad and spatial focus, one concern per file                                         |
+| `src/hooks`, `stores`   | One hook per file; one Zustand store per `*.store.ts`                                   |
+| `src/themes`            | Built-in theme shells, catalog, studio                                                  |
+| `src/lib`               | Pure helpers, Tauri wrappers, formatters                                                |
+| `src-tauri/src`         | `commands/`, `database/`, `models/`, `modules/<domain>/` (ports + adapters), `utils/`   |
+| `e2e/`                  | Playwright specs                                                                        |
+| `apps/landing/src`      | `app/` routes, `components/<area>/` one per file, `lib/` release parsing + GitHub fetch |
+| `scripts/` (root)       | Release, version sync, cleanup, agent skill sync                                        |
+| `docs/` (root)          | Design, Tauri, frontend, UI, theme, and landing docs                                    |
 
 Detailed rules: `.cursor/rules/spaghetti-checker.mdc`, `.cursor/rules/project-overview.mdc`, `.cursor/rules/preserve-user-data.mdc`.
 
@@ -43,7 +43,7 @@ Detailed rules: `.cursor/rules/spaghetti-checker.mdc`, `.cursor/rules/project-ov
 After any code, script, or test change, finish all of these before you stop:
 
 1. **Write tests first.** Rust `#[cfg(test)]` modules, Vitest under `src/**/__tests__/` (either app), or Playwright in `apps/desktop/e2e/`. Landing tests use fixtures, never the live GitHub API. Every reported bug fix needs a regression test, including component state and overlay/stacking bugs. Critical paths (launch session, library import, theme switching, controller focus) need Rust or E2E coverage. See `.cursor/rules/test-driven.mdc` and `.cursor/rules/regression-testing.mdc`.
-2. **Keep one context per file.** New screen → `src/modules/`; new command group → `src-tauri/src/commands/`; new importer → `src-tauri/src/importers/`. `lib.rs` is wiring only.
+2. **Keep one context per file.** New screen → `src/modules/`; new command group → `src-tauri/src/commands/`; new provider, source or importer → an adapter in `src-tauri/src/modules/<domain>/` behind that module's port: declared in `structs/adapters.rs`, implemented in `adapters/`, listed in `adapters/mod.rs` (see `docs/TAURI.mdc`, "Ports and adapters"). `lib.rs` is wiring only.
 3. **Check complexity.** No nested loops over library lists, no `invoke` or SQLite calls inside loops, no unbounded queries, no decoding full artwork blobs for thumbnail grids. Add a short complexity note for non-trivial code. See `.cursor/rules/o1-check.mdc`.
 4. **Check security** (`bun run security` before a PR). Validate and canonicalize paths in Rust, reject `..` traversal, parameterized SQL only, whitelist launch targets, treat user theme JSON and the GitHub Releases payload as untrusted, keep `GITHUB_TOKEN` server-only, no `eval` or `dangerouslySetInnerHTML`, no secrets in source or logs. See `.cursor/rules/security-first.mdc`.
 5. **Preserve live user data.** Never delete `~/Library/Application Support/Orbit/`, `steam-windows`, or the live SQLite file while developing, testing, or reinstalling Orbit.app. Sign-in/install must not wipe a prefix that already has Steam or a saved login. See `.cursor/rules/preserve-user-data.mdc`.
@@ -69,6 +69,7 @@ bun run test:e2e            # desktop navigation, themes, imports, UI flows
 bun run build               # desktop + landing
 bunx nx run <app>:<target>  # one app, e.g. landing:build
 bun run tauri:build         # release changes
+bun run install:macos:dev   # release build in dev mode → /Applications/Orbit Dev.app
 bun run check:skills        # agent skill copies match .cursor/skills
 bun run security            # gitleaks + OpenGrep/Semgrep + bun audit (cargo audit when installed)
 ```

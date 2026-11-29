@@ -9,6 +9,7 @@ export type SettingsTab =
   | 'themes'
   | 'library'
   | 'steam'
+  | 'xbox'
   | 'runtimes'
   | 'graphics'
   | 'storage'

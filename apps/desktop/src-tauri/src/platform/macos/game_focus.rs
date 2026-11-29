@@ -13,7 +13,7 @@
 
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::runtimes::windows_process::is_game_process;
+use crate::modules::compatibility::adapters::wine::windows_process::is_game_process;
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::sel;

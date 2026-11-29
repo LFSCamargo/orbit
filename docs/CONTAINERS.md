@@ -15,7 +15,7 @@ the read-only client files are re-linked from `steam-windows`, so `steam.exe`, i
 self-updater off. `config/`, `userdata/`, `steamapps/`, logs, caches and sentry
 files stay per-container, and disposable caches are pruned.
 
-Code: `apps/desktop/src-tauri/src/runtimes/containers/`.
+Code: `apps/desktop/src-tauri/src/modules/compatibility/adapters/wine/containers/`.
 On disk: `runtimes/containers/bases/<wine-key>/` and
 `runtimes/containers/games/<game-id>/`.
 
@@ -37,7 +37,7 @@ On disk: `runtimes/containers/bases/<wine-key>/` and
    asks for **Settings → Steam**. There is no resident shared Steam client.
 6. **Install script** — run the game's own `installscript.vdf` "Run Process" steps
    (for example God of War Ragnarök's PlayStation PC SDK Runtime) once per
-   container, as Steam does before a first launch (`services/steam_install_script.rs`).
+   container, as Steam does before a first launch (`modules/storage/adapters/steam/install_script.rs`).
    Only `.exe`/`.bat`/`.cmd`/`.msi` files inside the install folder run; finished
    steps are recorded in `install-scripts.json` beside the prefix and output goes to
    `install-scripts.log`. A failed step is retried next launch and never blocks it.
@@ -59,7 +59,7 @@ a wipe, and is not a live `steam.exe` session.
 CrossOver-class Wine (MSync + macdrv Metal views + D3DMetal) is required for
 GPTK titles. `scripts/wine/build.sh` builds it from the pinned CrossOver 26.3.0
 sources into `runtimes/components/orbit-wine/<version>/`; Play uses the newest
-one that passes `runtimes/wine_capabilities.rs`, and otherwise falls back to the
+one that passes `modules/compatibility/adapters/wine/wine_capabilities.rs`, and otherwise falls back to the
 Steam sign-in Wine. For D3DMetal Orbit exports GPTK's `libd3dshared.dylib` as
 `CX_APPLEGPTK_LIBD3DSHARED_PATH`, the framework as `D3DMETAL_FRAMEWORK_PATH`,
 and its libraries as `WINEDLLPATH_PREPEND` (Orbit Wine patch) so they win over
@@ -88,7 +88,7 @@ with `scripts/wine/build.sh`, packaged with `scripts/wine/package.sh` and publis
 `gh release` (see `scripts/wine/README.md`):
 `orbit-wine-<version>.tar.zst` (`<version>/Orbit Wine.app`), the matching
 sources and patches (LGPL), and `orbit-wine.json` (version, url, size, SHA-256,
-sources). Onboarding's Setup installs it (`runtimes/orbit_wine.rs`): it reads
+sources). Onboarding's Setup installs it (`modules/compatibility/adapters/wine/orbit_wine.rs`): it reads
 the highest-versioned release from the GitHub API (versions compare by their
 numbers, so the rebuild `26.3.0-2` beats `26.3.0` whatever order GitHub lists
 them in), accepts only this repository's release
@@ -102,7 +102,7 @@ clones it.
 Installed Orbit Wines are offered newer builds when Orbit opens
 (`useOrbitWineUpdatePrompt`, `components/runtime/OrbitWineUpdateModal.tsx`), once
 onboarding and the splash are done and no game is running. `orbit_wine_update`
-(`runtimes/orbit_wine_update.rs`) returns the highest published build when it is
+(`modules/compatibility/adapters/wine/orbit_wine_update.rs`) returns the highest published build when it is
 newer than the newest installed one, with its GitHub release notes (control
 characters dropped, capped at 6,000 characters, rendered as plain text by
 `lib/releaseNotes.ts`). **Download update** installs it with
@@ -116,7 +116,7 @@ container, and a game's container keeps its saves: Wine updates the prefix on
 its next start.
 
 Settings → Compatibility → **Windows games runtime** chooses the build
-(`runtimes/orbit_wine_selection.rs`). With no choice stored, Play follows the
+(`modules/compatibility/adapters/wine/orbit_wine_selection.rs`). With no choice stored, Play follows the
 newest installed build. Choosing an older build pins it (SQLite setting
 `orbit-wine-version-v1`), so updates install beside it without taking over;
 choosing the newest clears the pin. A pin to a build that is gone falls back to
@@ -134,7 +134,7 @@ boosts the game: every Wine process runs from `Contents/MacOS/wine`.
 
 ## One Steam client
 
-`services/steam_resident.rs` keeps at most one Orbit Steam running. A game's
+`modules/clients/adapters/steam/windows/resident.rs` keeps at most one Orbit Steam running. A game's
 container keeps its Steam logged on after the game exits, so relaunching it
 skips Steam's startup (seconds instead of ~40 s). Starting another container's
 Steam stops the others (and the Settings sign-in client unless its window is
@@ -146,7 +146,7 @@ started Steam.
 
 ## Steam play options
 
-Before a container's Steam starts, `services/steam_play_config.rs` writes its
+Before a container's Steam starts, `modules/launching/adapters/steam/play_config.rs` writes its
 own `userdata/<account>/config/localconfig.vdf` (Steam rewrites it on exit, and
 the Mac Steam client is never touched): `EnableGameOverlay` from Settings →
 Steam → "Steam overlay in games" (off by default; it hooks every frame),
@@ -156,7 +156,7 @@ and Rosetta it translates every controller report inside Steam and stutters
 games; winebus already gives the game the pad as XInput). A file Orbit
 cannot round-trip, or one over 256 KB, is left alone.
 
-While a container game plays, `services/steam_helper_priority.rs` moves that
+While a container game plays, `modules/launching/adapters/steam/helper_priority.rs` moves that
 container's `steamwebhelper` processes (Steam's Chromium, matched by
 `WINEPREFIX=` in their environment and by the executable name
 `steamwebhelper.exe` or `steamwebhelper-orbit-original.exe`) to macOS
@@ -183,7 +183,7 @@ x86_64 `libSDL2`). SDL maps each controller it knows to an XInput gamepad
 (`WINEXINPUT\...&IG_00`) and the raw HID copy is suppressed, so one
 controller shows up once.
 
-`runtimes/wine_capabilities.rs` reports `controllers` when `winebus.so` has the
+`modules/compatibility/adapters/wine/wine_capabilities.rs` reports `controllers` when `winebus.so` has the
 SDL backend, and Play prefers such an Orbit Wine over a newer one without it.
 
 **XInput-only USB pads and 2.4 GHz dongles** (8BitDo Ultimate 2C receiver
@@ -193,7 +193,7 @@ see them. Containers get no USB access. Orbit reads such a pad natively
 (`platform/macos/xinput_usb.rs`) and keeps it while a Windows game plays; the
 game gets it through the **pad bridge**: Orbit writes the pad into a 64-byte
 shared file (`runtimes/controllers/pad-0`, named to Wine as
-`ORBIT_PAD_BRIDGE` by `runtimes/controllers.rs`; layout in
+`ORBIT_PAD_BRIDGE` by `modules/compatibility/adapters/wine/controllers.rs`; layout in
 `platform/macos/pad_bridge.rs`), and Orbit Wine's SDL
 (`scripts/wine/build-sdl2.sh`, `scripts/wine/patches/sdl2`, no libusb) shows
 winebus an SDL virtual Xbox 360 gamepad (`045E:028E`) while the file says
@@ -245,7 +245,7 @@ game crackled and distorted. Orbit Wine's `mmdevapi`
 (`scripts/wine/patches/0003-mmdevapi-orbit-audio-buffer.patch`) raises the
 smallest shared-mode buffer to `ORBIT_AUDIO_BUFFER_MS` (clamped to 10..500;
 unset keeps Wine's), and every container process gets 60
-(`runtimes/audio.rs`, about 30 ms more latency). A game's own value wins. To
+(`modules/compatibility/adapters/wine/audio.rs`, about 30 ms more latency). A game's own value wins. To
 patch an installed Orbit Wine without a full build, rebuild
 `dlls/mmdevapi/{x86_64,i386}-windows/mmdevapi.dll` in the build tree and copy
 them into `Contents/lib/wine/` (then re-sign the bundle).
@@ -253,7 +253,7 @@ them into `Contents/lib/wine/` (then re-sign the bundle).
 ## Native Steam client
 
 `crates/orbit-steam` holds session, product, owned-library, depot, cloud, and
-agent types. `services/steam_native/` reads the saved Windows login, plans
+agent types. `modules/clients/adapters/steam/native/` reads the saved Windows login, plans
 SteamCMD downloads, and maps Steam Cloud files into the container. Passwords
 never enter that crate. Depot HTTP download (replacing SteamCMD at runtime) is
 the next executor behind the same `DepotPlan`.

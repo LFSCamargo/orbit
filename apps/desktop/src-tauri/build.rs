@@ -1,5 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=tauri.conf.json");
+    println!("cargo:rerun-if-changed=tauri.dev.conf.json");
+    dev_mode_flavor();
 
     let icons = std::path::Path::new("icons");
     if icons.is_dir() {
@@ -13,6 +15,19 @@ fn main() {
     }
 
     tauri_build::build()
+}
+
+/// `orbit_dev_mode` (`utils::build_flavor::DEV_MODE`): debug builds
+/// (`tauri dev`) and release builds made with `ORBIT_DEV_MODE=1`
+/// (`bun run install:macos:dev`).
+fn dev_mode_flavor() {
+    println!("cargo:rustc-check-cfg=cfg(orbit_dev_mode)");
+    println!("cargo:rerun-if-env-changed=ORBIT_DEV_MODE");
+    let requested =
+        std::env::var("ORBIT_DEV_MODE").is_ok_and(|value| !value.is_empty() && value != "0");
+    if requested || std::env::var("PROFILE").as_deref() == Ok("debug") {
+        println!("cargo:rustc-cfg=orbit_dev_mode");
+    }
 }
 
 /// The library Orbit loads into the Windows Steam client's Wine processes

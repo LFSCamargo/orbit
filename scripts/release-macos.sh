@@ -312,23 +312,31 @@ mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR"/*.dmg "$OUT_DIR"/*.app.tar.gz "$OUT_DIR"/*.app.tar.gz.sig \
   "$OUT_DIR/latest.json" "$OUT_DIR/SHA256SUMS.txt"
 
-APP_SRC=""
-while IFS= read -r candidate; do
-  APP_SRC="$candidate"
-done < <(find "$BUNDLE_DIR/macos" -maxdepth 1 -name "*.app" -type d 2>/dev/null | head -n 1)
+# The production files, by name from tauri.conf.json: the bundle folders also
+# hold other builds (Orbit Dev.app from install:macos:dev, older DMGs).
+BUNDLE_APP="" BUNDLE_BINARY="" BUNDLE_UPDATER="" BUNDLE_DMG=""
+while IFS='=' read -r key value; do
+  case "$key" in
+    app) BUNDLE_APP="$value" ;;
+    binary) BUNDLE_BINARY="$value" ;;
+    updater) BUNDLE_UPDATER="$value" ;;
+    dmg) BUNDLE_DMG="$value" ;;
+  esac
+done < <(node "$ROOT/scripts/release-bundle.mjs" "$BUNDLE_DIR" "$CONFIG")
 
-if [[ -z "$APP_SRC" || ! -d "$APP_SRC" ]]; then
-  echo "error: no .app bundle found under $BUNDLE_DIR/macos" >&2
+APP_SRC="$BUNDLE_DIR/macos/$BUNDLE_APP"
+if [[ -z "$BUNDLE_APP" || ! -d "$APP_SRC" ]]; then
+  echo "error: no production .app bundle under $BUNDLE_DIR/macos" >&2
   exit 1
 fi
 
 APP_BASENAME="$(basename "$APP_SRC" .app)"
 
 echo "==> Linked libraries"
-node "$ROOT/scripts/check-linkage.mjs" "$APP_SRC/Contents/MacOS/$APP_BASENAME"
+node "$ROOT/scripts/check-linkage.mjs" "$APP_SRC/Contents/MacOS/$BUNDLE_BINARY"
 
 APP_ARCHIVE="$OUT_DIR/${APP_BASENAME}-${VERSION}-${LABEL}.app.tar.gz"
-UPDATER_ARCHIVE="$BUNDLE_DIR/macos/$APP_BASENAME.app.tar.gz"
+UPDATER_ARCHIVE="$BUNDLE_DIR/macos/$BUNDLE_UPDATER"
 
 echo "==> Updater archive"
 if [[ ! -f "$UPDATER_ARCHIVE" || ! -f "$UPDATER_ARCHIVE.sig" ]]; then
@@ -355,14 +363,11 @@ node "$ROOT/scripts/updater-manifest.mjs" --version "$VERSION" --arch "$LABEL" \
   --archive "$APP_ARCHIVE" --config "$CONFIG" --out "$OUT_DIR/latest.json" "${NOTES_ARGS[@]+"${NOTES_ARGS[@]}"}"
 
 DMG_COUNT=0
-if [[ -d "$BUNDLE_DIR/dmg" ]]; then
-  while IFS= read -r dmg; do
-    [[ -z "$dmg" ]] && continue
-    DMG_DEST="$OUT_DIR/${APP_BASENAME}-${VERSION}-${LABEL}.dmg"
-    cp "$dmg" "$DMG_DEST"
-    echo "    $DMG_DEST"
-    DMG_COUNT=$((DMG_COUNT + 1))
-  done < <(find "$BUNDLE_DIR/dmg" -maxdepth 1 -name "*.dmg" -type f 2>/dev/null)
+if [[ -n "$BUNDLE_DMG" ]]; then
+  DMG_DEST="$OUT_DIR/${APP_BASENAME}-${VERSION}-${LABEL}.dmg"
+  cp "$BUNDLE_DIR/dmg/$BUNDLE_DMG" "$DMG_DEST"
+  echo "    $DMG_DEST"
+  DMG_COUNT=1
 fi
 
 if [[ "$DMG_COUNT" -eq 0 ]]; then
