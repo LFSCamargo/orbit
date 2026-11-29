@@ -127,7 +127,7 @@ To try a release-speed build without replacing your Orbit:
 bun run install:macos:dev
 ```
 
-It builds with `ORBIT_DEV_MODE=1` and installs `/Applications/Orbit Dev.app` (identifier `com.orbit.launcher.dev`) next to `Orbit.app`. Dev mode wears the DEV MODE app icons (as `tauri:dev` does; Classic with a DEV MODE ribbon by default) and never updates itself. It uses the same library and data in `~/Library/Application Support/Orbit/`, which the script never touches. Quit Orbit Dev before reinstalling; `ORBIT_DEV_INSTALL_DIR` installs somewhere else.
+It builds with `ORBIT_DEV_MODE=1` and installs `/Applications/Orbit Dev.app` (identifier `com.orbit.launcher.dev`) next to `Orbit.app`. Dev mode wears the DEV MODE app icons (as `tauri:dev` does; Classic with a DEV MODE ribbon by default) and never updates itself. It uses the same library and data in `~/Library/Application Support/Orbit/`, which the script never touches. Quit Orbit Dev before reinstalling; `ORBIT_DEV_INSTALL_DIR` installs somewhere else. It builds into the same folder as `release:macos` and removes its own bundle from there once installed; `release:macos` only ever packages the production `Orbit.app` and this version's DMG, picked by name from `tauri.conf.json` (`scripts/release-bundle.mjs`).
 
 ### Publishing a release
 

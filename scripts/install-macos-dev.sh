@@ -93,3 +93,5 @@ if [[ -d "$DEST" ]]; then
 fi
 ditto "$APP_SRC" "$DEST"
 echo "    installed $DEST"
+# The release bundle folder is shared with release:macos; leave only its own builds there.
+rm -rf "$APP_SRC"
