@@ -46,3 +46,48 @@ it('follows queue changes pushed by the native side', async () => {
   expect(queuePosition(result.current, '570')).toBeNull()
   expect(queuePosition(result.current, null)).toBeNull()
 })
+
+it('shares one IPC listener across multiple concurrent useDownloadQueue consumers', async () => {
+  const { listen } = await import('@tauri-apps/api/event')
+  const listenMock = vi.mocked(listen)
+  listenMock.mockClear()
+
+  const client = new QueryClient()
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  const first = renderHook(useDownloadQueue, { wrapper })
+  const second = renderHook(useDownloadQueue, { wrapper })
+
+  await waitFor(() => expect(callbacks.has('download-queue-changed')).toBe(true))
+  expect(listenMock).toHaveBeenCalledTimes(1)
+
+  first.unmount()
+  expect(callbacks.has('download-queue-changed')).toBe(true)
+
+  second.unmount()
+  expect(callbacks.has('download-queue-changed')).toBe(false)
+})
+
+it('unregisters listener immediately if the last consumer unmounts before listen resolves', async () => {
+  const { listen } = await import('@tauri-apps/api/event')
+  const listenMock = vi.mocked(listen)
+  const unlisten = vi.fn()
+  let resolveListen!: (stop: () => void) => void
+  listenMock.mockImplementationOnce(
+    () =>
+      new Promise<() => void>((resolve) => {
+        resolveListen = resolve
+      }),
+  )
+
+  const client = new QueryClient()
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  const view = renderHook(useDownloadQueue, { wrapper })
+  view.unmount()
+
+  resolveListen(unlisten)
+  await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(1))
+})

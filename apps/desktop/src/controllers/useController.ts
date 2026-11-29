@@ -227,18 +227,26 @@ export function useControllerNavigation() {
         (event) => {
           applyStickScroll(event.payload.deltaX, event.payload.deltaY)
         },
-      ).then(keep)
+      )
+        .then(keep)
+        .catch(() => undefined)
     }
 
-    // XInput USB pads macOS has no driver for, read by Orbit itself.
-    void listen<NativeGamepadPayload>('native-gamepad', (event) => {
-      applyNativeGamepad(event.payload)
-    }).then(keep)
+    if (isTauriRuntime()) {
+      // XInput USB pads macOS has no driver for, read by Orbit itself.
+      void listen<NativeGamepadPayload>('native-gamepad', (event) => {
+        applyNativeGamepad(event.payload)
+      })
+        .then(keep)
+        .catch(() => undefined)
 
-    void listen<{ wasFocused: boolean }>('controller-home-pressed', (event) => {
-      markControllerActivity()
-      void handleHomePress(event.payload.wasFocused)
-    }).then(keep)
+      void listen<{ wasFocused: boolean }>('controller-home-pressed', (event) => {
+        markControllerActivity()
+        void handleHomePress(event.payload.wasFocused)
+      })
+        .then(keep)
+        .catch(() => undefined)
+    }
 
     const onKeyDown = (event: KeyboardEvent) => {
       const action = keyboardControllerAction(event)
@@ -253,6 +261,7 @@ export function useControllerNavigation() {
 
     return () => {
       active = false
+      cancelScreenFocus()
       unsubPad()
       unsubScroll?.()
       unsubConnection()

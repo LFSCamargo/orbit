@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Focusable } from '@/components/focus/Focusable'
+import { useOverlayBack } from '@/controllers/overlayStack'
 import {
   cancelSteamWindowsSignIn,
   pollSteamWindowsQr,
@@ -69,6 +70,7 @@ export function SteamQrModal({
       onClose()
     }
   }
+  useOverlayBack(open, () => void close())
   if (!open) return null
   const error = start.error ?? poll.error
   const qr = start.data?.qrSvg

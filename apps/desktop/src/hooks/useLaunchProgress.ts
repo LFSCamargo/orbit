@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { isTauriRuntime } from '@/lib/devMockApi'
 import { playExitMessage, type LaunchProgress } from '@/lib/launchProgress'
 import type { GameSession } from '@/types/game'
 import { useLaunchStore } from '@/stores/launch.store'
@@ -10,13 +11,16 @@ export function useLaunchProgress() {
   const clear = useLaunchStore((s) => s.clear)
 
   useEffect(() => {
+    if (!isTauriRuntime()) return
     let disposed = false
     const unlisteners: UnlistenFn[] = []
     const register = (subscription: Promise<UnlistenFn>) => {
-      void subscription.then((unlisten) => {
-        if (disposed) unlisten()
-        else unlisteners.push(unlisten)
-      })
+      void subscription
+        .then((unlisten) => {
+          if (disposed) unlisten()
+          else unlisteners.push(unlisten)
+        })
+        .catch(() => undefined)
     }
     register(
       listen<LaunchProgress>('game-launch-progress', (event) => {

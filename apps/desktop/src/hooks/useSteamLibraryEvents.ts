@@ -19,10 +19,14 @@ export function useSteamLibraryEvents() {
       for (const key of ['steam-windows-library', 'library', 'library-entry', 'games']) {
         void client.invalidateQueries({ queryKey: [key] })
       }
-    }).then(attach)
+    })
+      .then(attach)
+      .catch(() => undefined)
     void listen<string>('steam-library-error', ({ payload }) => {
       notify.warning({ title: 'Steam library', message: payload })
-    }).then(attach)
+    })
+      .then(attach)
+      .catch(() => undefined)
     return () => {
       active = false
       stops.forEach((stop) => stop())

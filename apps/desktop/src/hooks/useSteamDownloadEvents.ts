@@ -39,10 +39,12 @@ export function useSteamDownloadEvents() {
       if (!useDownloadStore.getState().tasks[key]) start({ key, label })
       if (progress) update(key, progress)
       if (done) finish(key)
-    }).then((stop) => {
-      if (active) unlisten = stop
-      else stop()
     })
+      .then((stop) => {
+        if (active) unlisten = stop
+        else stop()
+      })
+      .catch(() => undefined)
     return () => {
       active = false
       unlisten?.()

@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { focusManager } from '@/controllers/FocusManager'
 import { useOverlayBack } from '@/controllers/overlayStack'
@@ -76,17 +76,39 @@ export function OnboardingFlow() {
   useModalFocus(true, 'onboarding', ONBOARDING_PRIMARY_ID)
   useOverlayBack(previousStep(step) !== null, back)
 
+  const finishingRef = useRef(false)
+  const finishTimerRef = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (finishTimerRef.current !== null) {
+        window.clearTimeout(finishTimerRef.current)
+        finishTimerRef.current = null
+      }
+    },
+    [],
+  )
+
   const finish = async () => {
-    await updatePreferences({ onboardingCompleted: true })
-    closeOnboarding()
-    setScreen('home')
-    for (const key of ['games', 'library', 'library-entry']) {
-      void queryClient.invalidateQueries({ queryKey: [key] })
+    if (finishingRef.current) return
+    finishingRef.current = true
+    try {
+      await updatePreferences({ onboardingCompleted: true })
+      closeOnboarding()
+      setScreen('home')
+      for (const key of ['games', 'library', 'library-entry']) {
+        void queryClient.invalidateQueries({ queryKey: [key] })
+      }
+      if (finishTimerRef.current !== null) {
+        window.clearTimeout(finishTimerRef.current)
+      }
+      finishTimerRef.current = window.setTimeout(() => {
+        finishTimerRef.current = null
+        focusManager.focusScreenEntry(screenEntryFocusId('home'))
+      }, 400)
+    } catch (error) {
+      finishingRef.current = false
+      throw error
     }
-    window.setTimeout(
-      () => focusManager.focusScreenEntry(screenEntryFocusId('home')),
-      400,
-    )
   }
 
   return (

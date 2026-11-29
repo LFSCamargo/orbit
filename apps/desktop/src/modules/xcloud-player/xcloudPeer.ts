@@ -85,12 +85,15 @@ export function createXcloudPeer(
   const candidates: RTCIceCandidate[] = []
   const timers: number[] = []
   let closed = false
+  let started = false
   let paused = false
   let sequence = 0
   let lastFrame: GamepadFrame = NEUTRAL_FRAME
   let timings: VideoFrameTiming[] = []
   let lastVideoFrameAt: number | null = null
   let lastKeyframeRequestAt = 0
+  let videoFrameHandle: number | null = null
+  let cleanupIceGather: (() => void) | null = null
   let videoReceiver: RTCRtpReceiver | null = null
   let smoothing: StreamSmoothing = 'lowLatency'
   let rumble = true
@@ -98,6 +101,7 @@ export function createXcloudPeer(
   pc.addTransceiver('audio', { direction: 'sendrecv' })
   preferH264(pc.addTransceiver('video', { direction: 'recvonly' }))
   pc.ontrack = (event) => {
+    if (closed) return
     if (event.track.kind === 'video') {
       videoReceiver = event.receiver
       applySmoothing(videoReceiver, smoothing)
@@ -107,6 +111,7 @@ export function createXcloudPeer(
     void video.play().catch(() => undefined)
   }
   pc.onicecandidate = (event) => {
+    if (closed) return
     if (event.candidate) candidates.push(event.candidate)
   }
 
@@ -119,11 +124,11 @@ export function createXcloudPeer(
     protocol: 'messageV1',
     ordered: true,
   })
-  pc.createDataChannel('chat', { protocol: 'chatV1', ordered: true })
+  const chat = pc.createDataChannel('chat', { protocol: 'chatV1', ordered: true })
   input.binaryType = 'arraybuffer'
 
   const send = (channel: RTCDataChannel, data: string | Uint8Array) => {
-    if (channel.readyState !== 'open') return
+    if (closed || channel.readyState !== 'open') return
     if (typeof data === 'string') channel.send(data)
     else channel.send(data as Uint8Array<ArrayBuffer>)
   }
@@ -131,7 +136,9 @@ export function createXcloudPeer(
   // Video frame timings ride along with input, as xbox.com reports them.
   const watchFrames = () => {
     if (closed || typeof video.requestVideoFrameCallback !== 'function') return
-    video.requestVideoFrameCallback((now, meta) => {
+    videoFrameHandle = video.requestVideoFrameCallback((now, meta) => {
+      videoFrameHandle = null
+      if (closed) return
       lastVideoFrameAt = now
       timings.push({
         serverDataKey: meta.rtpTimestamp ?? 0,
@@ -144,6 +151,7 @@ export function createXcloudPeer(
   }
 
   const inputTick = () => {
+    if (closed) return
     // Includes the XInput USB pads only Orbit can read (controllers/nativePads).
     const pad = listPads().find((entry) => entry?.connected) ?? null
     const raw = pad && !paused ? frameFromGamepad(pad, 0) : NEUTRAL_FRAME
@@ -169,6 +177,7 @@ export function createXcloudPeer(
   }
 
   input.onmessage = (event) => {
+    if (closed) return
     if (!(event.data instanceof ArrayBuffer) || event.data.byteLength < 13) return
     const view = new DataView(event.data)
     if (!rumble || view.getUint8(0) !== REPORT.vibration) return
@@ -187,6 +196,7 @@ export function createXcloudPeer(
   }
 
   messages.onopen = () => {
+    if (closed) return
     send(
       messages,
       JSON.stringify({
@@ -198,6 +208,7 @@ export function createXcloudPeer(
     )
   }
   messages.onmessage = (event) => {
+    if (closed) return
     let data: { type?: string; target?: string; id?: string }
     try {
       data = JSON.parse(String(event.data))
@@ -205,6 +216,9 @@ export function createXcloudPeer(
       return
     }
     if (data.type === 'HandshakeAck') {
+      // Guard against duplicate/late HandshakeAck leaking extra 60Hz intervals.
+      if (started) return
+      started = true
       send(
         control,
         JSON.stringify({
@@ -220,6 +234,7 @@ export function createXcloudPeer(
       // bitrate and hitch the stream.
       timers.push(
         window.setInterval(() => {
+          if (closed) return
           const check = {
             now: performance.now(),
             paused,
@@ -247,6 +262,7 @@ export function createXcloudPeer(
   }
 
   const requestKeyframe = () => {
+    if (closed) return
     lastKeyframeRequestAt = performance.now()
     send(
       control,
@@ -255,7 +271,7 @@ export function createXcloudPeer(
   }
 
   const complete = (id: string | undefined, content: unknown) => {
-    if (!id) return
+    if (closed || !id) return
     send(
       messages,
       JSON.stringify({
@@ -308,6 +324,7 @@ export function createXcloudPeer(
   }
 
   pc.onconnectionstatechange = () => {
+    if (closed) return
     if (pc.connectionState === 'failed' || pc.connectionState === 'closed')
       events.onEnded()
   }
@@ -327,17 +344,27 @@ export function createXcloudPeer(
       await pc.setRemoteDescription({ type: 'answer', sdp })
     },
     async localCandidates() {
+      if (closed) return []
       if (pc.iceGatheringState !== 'complete') {
         await new Promise<void>((resolve) => {
-          const timer = window.setTimeout(resolve, ICE_GATHER_TIMEOUT_MS)
-          pc.addEventListener('icegatheringstatechange', () => {
-            if (pc.iceGatheringState === 'complete') {
-              window.clearTimeout(timer)
-              resolve()
-            }
-          })
+          let settled = false
+          const finish = () => {
+            if (settled) return
+            settled = true
+            window.clearTimeout(timer)
+            pc.removeEventListener('icegatheringstatechange', onStateChange)
+            if (cleanupIceGather === finish) cleanupIceGather = null
+            resolve()
+          }
+          const onStateChange = () => {
+            if (pc.iceGatheringState === 'complete') finish()
+          }
+          const timer = window.setTimeout(finish, ICE_GATHER_TIMEOUT_MS)
+          cleanupIceGather = finish
+          pc.addEventListener('icegatheringstatechange', onStateChange)
         })
       }
+      if (closed) return []
       return candidates.map((candidate) => ({
         candidate: candidate.candidate,
         sdpMid: candidate.sdpMid,
@@ -346,6 +373,7 @@ export function createXcloudPeer(
     },
     async addRemoteCandidates(remote) {
       for (const candidate of remote) {
+        if (closed) return
         if (candidate.candidate === 'a=end-of-candidates') continue
         const base = { sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex }
         const teredo = teredoEndpoint(candidate.candidate.split(' ')[4] ?? '')
@@ -386,6 +414,33 @@ export function createXcloudPeer(
       if (closed) return
       closed = true
       for (const timer of timers) window.clearInterval(timer)
+      timers.length = 0
+      if (videoFrameHandle !== null) {
+        video.cancelVideoFrameCallback?.(videoFrameHandle)
+        videoFrameHandle = null
+      }
+      cleanupIceGather?.()
+      // Detach peer and channel handlers BEFORE closing so pc.close() cannot
+      // trigger spurious connectionstatechange / onEnded callbacks.
+      pc.onconnectionstatechange = null
+      pc.ontrack = null
+      pc.onicecandidate = null
+      control.onopen = null
+      control.onmessage = null
+      control.onclose = null
+      control.onerror = null
+      input.onopen = null
+      input.onmessage = null
+      input.onclose = null
+      input.onerror = null
+      messages.onopen = null
+      messages.onmessage = null
+      messages.onclose = null
+      messages.onerror = null
+      chat.onopen = null
+      chat.onmessage = null
+      chat.onclose = null
+      chat.onerror = null
       pc.close()
       for (const track of media.getTracks()) track.stop()
       video.srcObject = null

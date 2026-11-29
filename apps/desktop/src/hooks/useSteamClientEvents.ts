@@ -13,10 +13,12 @@ export function useSteamClientEvents() {
     let stop: (() => void) | undefined
     void listen<SteamWindowsStatus>('steam-client', ({ payload }) => {
       client.setQueryData(['steam-windows-status'], payload)
-    }).then((unlisten) => {
-      if (active) stop = unlisten
-      else unlisten()
     })
+      .then((unlisten) => {
+        if (active) stop = unlisten
+        else unlisten()
+      })
+      .catch(() => undefined)
     return () => {
       active = false
       stop?.()

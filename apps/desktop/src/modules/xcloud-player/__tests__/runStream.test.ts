@@ -112,3 +112,57 @@ it('stops cleanly when the player is closed while waiting', async () => {
   expect(xcloudStreamSdp).not.toHaveBeenCalled()
   expect(xcloudStreamStop).toHaveBeenCalled()
 })
+
+it('removes abort listeners after each poll timer resolves normally', async () => {
+  vi.mocked(xcloudStreamState)
+    .mockResolvedValueOnce({ state: 'WaitingForResources', error: null })
+    .mockResolvedValueOnce({ state: 'WaitingForResources', error: null })
+    .mockResolvedValueOnce({ state: 'Provisioned', error: null })
+  const controller = new AbortController()
+  const addSpy = vi.spyOn(controller.signal, 'addEventListener')
+  const removeSpy = vi.spyOn(controller.signal, 'removeEventListener')
+  const peer = fakePeer()
+
+  const running = runStream({
+    productId: 'X',
+    peer,
+    onStatus: () => undefined,
+    signal: controller.signal,
+  })
+  await vi.advanceTimersByTimeAsync(5000)
+  const stop = await running
+  expect(addSpy).toHaveBeenCalledTimes(2)
+  expect(removeSpy).toHaveBeenCalledTimes(2)
+  stop()
+})
+
+it('does not call xcloudStreamStop when start fails or aborts before owning the session', async () => {
+  const peer1 = fakePeer()
+  vi.mocked(xcloudStreamStart).mockRejectedValueOnce(new Error('auth failed'))
+  await expect(
+    runStream({ productId: 'X', peer: peer1, onStatus: () => undefined }),
+  ).rejects.toThrow('auth failed')
+  expect(peer1.close).toHaveBeenCalled()
+  expect(xcloudStreamStop).not.toHaveBeenCalled()
+
+  // Abort while xcloudStreamStart is still pending (e.g. StrictMode / fast restart).
+  let finishStart!: () => void
+  vi.mocked(xcloudStreamStart).mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finishStart = resolve
+    }),
+  )
+  const controller = new AbortController()
+  const peer2 = fakePeer()
+  const running = runStream({
+    productId: 'X',
+    peer: peer2,
+    onStatus: () => undefined,
+    signal: controller.signal,
+  })
+  controller.abort()
+  finishStart()
+  await expect(running).rejects.toThrow('cancelled')
+  expect(peer2.close).toHaveBeenCalled()
+  expect(xcloudStreamStop).not.toHaveBeenCalled()
+})

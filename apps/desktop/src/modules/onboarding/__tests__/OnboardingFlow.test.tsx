@@ -428,3 +428,30 @@ it('shows the card only once Setup data and the scene are ready, with a spinner 
   expect(card).not.toHaveAttribute('inert')
   expect(screen.queryByRole('status', { name: 'Preparing setup' })).toBeNull()
 })
+
+it('guards finish against double submission and cleans up the focus timeout on unmount', async () => {
+  let resolveSave!: () => void
+  vi.mocked(saveAppPreferences).mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      resolveSave = resolve
+    }),
+  )
+  const { focusManager } = await import('@/controllers/FocusManager')
+  const focusSpy = vi.spyOn(focusManager, 'focusScreenEntry')
+  const view = renderFlow()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Skip setup' }))
+  await screen.findByRole('heading', { name: 'Skip setup?' })
+  const [, confirm] = screen.getAllByRole('button', { name: 'Skip setup' })
+  // Rapid double-click must only submit once.
+  fireEvent.click(confirm)
+  fireEvent.click(confirm)
+  expect(saveAppPreferences).toHaveBeenCalledTimes(1)
+
+  resolveSave()
+  await waitFor(() => expect(useUiStore.getState().screen).toBe('home'))
+  focusSpy.mockClear()
+  view.unmount()
+  await new Promise((resolve) => setTimeout(resolve, 450))
+  expect(focusSpy).not.toHaveBeenCalled()
+})

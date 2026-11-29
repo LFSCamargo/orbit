@@ -190,3 +190,43 @@ it('keeps reading the pad whatever visibility WebKit reports', () => {
     manager.stop()
   }
 })
+
+it('does not thrash connection listeners when two controllers are connected simultaneously', () => {
+  const xbox = () => pad([], 'Xbox Wireless Controller')
+  const dualSense = () => pad([], 'DualSense Wireless Controller')
+  pads = [xbox(), dualSense()]
+  const manager = new GamepadManager()
+  const families: string[] = []
+  const events: Array<{ action: string; family: string; gamepadId: string }> = []
+  manager.onConnectionChange(() => families.push(manager.getFamily()))
+  manager.subscribe((action, event) =>
+    events.push({ action, family: event.family, gamepadId: event.gamepadId }),
+  )
+  manager.start()
+
+  for (let i = 0; i < 10; i++) runFrame()
+  expect(families).toEqual(['xbox'])
+
+  // Pressing a button on the second pad uses that pad's mapping and switches once.
+  pads = [xbox(), pad([0], 'DualSense Wireless Controller')]
+  runFrame()
+  expect(events).toEqual([
+    {
+      action: 'confirm',
+      family: 'playstation',
+      gamepadId: 'DualSense Wireless Controller',
+    },
+  ])
+  expect(families).toEqual(['xbox', 'playstation'])
+
+  // Further idle frames stay on DualSense without re-firing connection listeners.
+  pads = [xbox(), dualSense()]
+  for (let i = 0; i < 5; i++) runFrame()
+  expect(families).toEqual(['xbox', 'playstation'])
+
+  // Disconnecting a pad cleans up its button/stick state so reconnecting does not leak.
+  pads = [xbox()]
+  runFrame()
+  expect(families).toEqual(['xbox', 'playstation', 'xbox'])
+  manager.stop()
+})

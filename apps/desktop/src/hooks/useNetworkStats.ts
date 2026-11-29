@@ -30,10 +30,12 @@ export function useNetworkStats() {
     void listen<NetworkStats>('network-stats', ({ payload }) => {
       setStats(payload)
       setSamples((list) => pushSample(list, payload.downloadRate))
-    }).then((stop) => {
-      if (active) unlisten = stop
-      else stop()
     })
+      .then((stop) => {
+        if (active) unlisten = stop
+        else stop()
+      })
+      .catch(() => undefined)
     return () => {
       active = false
       unlisten?.()

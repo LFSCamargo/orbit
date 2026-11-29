@@ -16,6 +16,12 @@ import {
 } from '@/lib/tauri'
 import { loadThemeBranding, bundledThemeBranding } from '@/lib/themeArtwork'
 import { cssUrl, mediaSrc } from '@/lib/media'
+import {
+  sanitizeThemeDuration,
+  sanitizeThemeEasing,
+  sanitizeThemeFont,
+  sanitizeThemeLength,
+} from '@/lib/sanitizeThemeCss'
 
 interface ThemeState {
   themeId: string
@@ -43,13 +49,29 @@ function applyCssVars(theme: ThemeDefinition) {
   root.style.setProperty('--orbit-accent-light', lightAccent(colors.accent))
   root.style.setProperty('--orbit-focus', colors.focus)
   root.style.setProperty('--orbit-border', colors.border)
-  root.style.setProperty('--orbit-radius', theme.radius ?? '1.5rem')
-  root.style.setProperty('--orbit-card-radius', theme.cardRadius ?? '1.125rem')
-  root.style.setProperty('--orbit-blur', theme.blur ?? '28px')
-  root.style.setProperty('--orbit-motion-duration', theme.motion?.duration ?? '0.4s')
+  root.style.setProperty(
+    '--orbit-radius',
+    sanitizeThemeLength(theme.radius, { maxPx: 128, maxRem: 8, fallback: '1.5rem' }),
+  )
+  root.style.setProperty(
+    '--orbit-card-radius',
+    sanitizeThemeLength(theme.cardRadius, {
+      maxPx: 128,
+      maxRem: 8,
+      fallback: '1.125rem',
+    }),
+  )
+  root.style.setProperty(
+    '--orbit-blur',
+    sanitizeThemeLength(theme.blur, { maxPx: 64, maxRem: 4, fallback: '28px' }),
+  )
+  root.style.setProperty(
+    '--orbit-motion-duration',
+    sanitizeThemeDuration(theme.motion?.duration, '0.4s'),
+  )
   root.style.setProperty(
     '--orbit-motion-easing',
-    theme.motion?.easing ?? 'cubic-bezier(0.16, 1, 0.3, 1)',
+    sanitizeThemeEasing(theme.motion?.easing, 'cubic-bezier(0.16, 1, 0.3, 1)'),
   )
   const wallpaper = mediaSrc(theme.branding?.wallpaper)
   if (wallpaper) root.style.setProperty('--theme-wallpaper', cssUrl(wallpaper))
@@ -57,8 +79,8 @@ function applyCssVars(theme: ThemeDefinition) {
   root.dataset.theme = theme.id
   root.dataset.themeKind = theme.kind ?? 'custom'
 
-  const display = theme.fonts?.display ?? '-apple-system'
-  const body = theme.fonts?.body ?? '-apple-system'
+  const display = sanitizeThemeFont(theme.fonts?.display, '-apple-system')
+  const body = sanitizeThemeFont(theme.fonts?.body, '-apple-system')
   root.style.setProperty('--orbit-font-display', `"${display}", system-ui, sans-serif`)
   root.style.setProperty('--orbit-font-body', `"${body}", system-ui, sans-serif`)
 

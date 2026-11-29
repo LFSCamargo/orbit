@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { getCompatibilityCatalog, getComponentStatus } from '@/lib/tauri'
 import { runtimeUpdates } from '@/lib/runtimeUpdates'
-import { useComponentInstall } from '@/modules/settings/hooks/useComponentInstall'
+import { useComponentInstallActions } from '@/modules/settings/hooks/useComponentInstall'
 import { usePreferencesStore } from '@/stores/preferences.store'
 
 /** Once per launch, after onboarding: when "Update runtimes automatically" is
@@ -10,7 +10,7 @@ import { usePreferencesStore } from '@/stores/preferences.store'
  * Wine asks first instead (`useOrbitWineUpdatePrompt`).
  */
 export function useRuntimeAutoUpdate() {
-  const { installCatalogComponent } = useComponentInstall()
+  const { installCatalogComponent } = useComponentInstallActions()
   const ready = usePreferencesStore((s) => s.ready)
   const { onboardingCompleted, autoUpdateRuntimes } = usePreferencesStore(
     (s) => s.preferences,

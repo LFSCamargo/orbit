@@ -11,6 +11,7 @@ import type { Game } from '@/types/game'
 const callbacks = vi.hoisted(
   () => new Map<string, (event: { payload: unknown }) => void>(),
 )
+vi.mock('@/lib/devMockApi', () => ({ isTauriRuntime: () => true }))
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async (name: string, callback: (event: { payload: unknown }) => void) => {
     callbacks.set(name, callback)

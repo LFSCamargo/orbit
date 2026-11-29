@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 vi.mock('@/lib/toast', () => ({ notify: { error: vi.fn() } }))
 import { notify } from '@/lib/toast'
+import { closeTopOverlay } from '@/controllers/overlayStack'
 import { SteamQrModal } from '../SteamQrModal'
 
 import type { SteamQrPoll } from '@/types/steam'
@@ -116,4 +117,11 @@ it('dismisses Cancel and reports cleanup errors outside the modal', async () => 
     title: 'Steam sign-in',
     message: "Steam's sign-in could not be cancelled",
   })
+})
+
+it('closes via the controller overlay back stack instead of navigating behind the modal', async () => {
+  const view = show()
+  expect(closeTopOverlay()).toBe(true)
+  await waitFor(() => expect(api.cancel).toHaveBeenCalledOnce())
+  await waitFor(() => expect(view.onClose).toHaveBeenCalledOnce())
 })

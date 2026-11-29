@@ -22,10 +22,12 @@ import { LibraryToolbar } from './components/LibraryToolbar'
 import { BusyLabel } from '@/components/feedback/BusyLabel'
 import { useXcloudCatalog } from '@/modules/xcloud/hooks/useXcloud'
 import { XBOX_CLOUD_ENABLED } from '@/lib/features'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 
 /** How long typing must pause before Library and Search look a title up. */
 const SEARCH_DEBOUNCE_MS = 250
+/** Tracks the last cloud catalog timestamp invalidated so remounts do not refetch. */
+let lastInvalidatedCloudCatalogAt = 0
 
 const workspaceButtonClass =
   'workspace-button inline-flex min-h-12 items-center justify-center gap-2.5 border border-white/[0.16] bg-white/[0.08] px-5 py-3 font-[550] disabled:opacity-45'
@@ -48,8 +50,13 @@ export function LibraryPage({ search = false }: { search?: boolean }) {
   // games picks it up as its own section.
   const cloudCatalog = useXcloudCatalog(XBOX_CLOUD_ENABLED)
   useEffect(() => {
-    if (cloudCatalog.dataUpdatedAt)
+    if (
+      cloudCatalog.dataUpdatedAt &&
+      cloudCatalog.dataUpdatedAt !== lastInvalidatedCloudCatalogAt
+    ) {
+      lastInvalidatedCloudCatalogAt = cloudCatalog.dataUpdatedAt
       void client.invalidateQueries({ queryKey: ['library'] })
+    }
   }, [client, cloudCatalog.dataUpdatedAt])
   // The field follows every key; the lookup waits for typing to pause.
   const query = search ? searchQuery : filters.query
@@ -80,13 +87,13 @@ export function LibraryPage({ search = false }: { search?: boolean }) {
       await client.invalidateQueries({ queryKey: ['steam-windows-library'] })
     },
   })
-  const entries = library.data?.pages.flatMap((p) => p.entries) ?? []
+  const entries = useMemo(
+    () => library.data?.pages.flatMap((p) => p.entries) ?? [],
+    [library.data],
+  )
   return (
     <ThemePage title={search ? 'Search' : 'Library'}>
-      <div
-        ref={root}
-        className={clsx('library-workspace mx-auto max-w-[1800px] px-0 pb-12 pt-5')}
-      >
+      <div className={clsx('library-workspace mx-auto max-w-[1800px] px-0 pb-12 pt-5')}>
         <header
           className={clsx(
             'library-heading mb-7 flex items-center justify-between gap-6 max-[1100px]:items-start',
@@ -146,25 +153,27 @@ export function LibraryPage({ search = false }: { search?: boolean }) {
             </Focusable>
           </div>
         </header>
-        <LibraryToolbar
-          search={search}
-          view={visibleView}
-          query={query}
-          sort={filters.sort}
-          platform={platform}
-          onView={setView}
-          onQuery={(value) =>
-            search ? setSearchQuery(value) : setFilters({ query: value })
-          }
-          onSort={(sort) => setFilters({ sort })}
-          onPlatform={setPlatform}
-          onClear={() => setSearchQuery('')}
-          showFavorites={showFavoritesTab({
-            hasFavorites,
-            probeReady: isReady,
-            viewingFavorites: visibleView === 'favorites',
-          })}
-        />
+        <div ref={root} className="contents">
+          <LibraryToolbar
+            search={search}
+            view={visibleView}
+            query={query}
+            sort={filters.sort}
+            platform={platform}
+            onView={setView}
+            onQuery={(value) =>
+              search ? setSearchQuery(value) : setFilters({ query: value })
+            }
+            onSort={(sort) => setFilters({ sort })}
+            onPlatform={setPlatform}
+            onClear={() => setSearchQuery('')}
+            showFavorites={showFavoritesTab({
+              hasFavorites,
+              probeReady: isReady,
+              viewingFavorites: visibleView === 'favorites',
+            })}
+          />
+        </div>
         {refresh.isError && (
           <p role="alert">
             Could not refresh all folders. Your saved library is still available.{' '}

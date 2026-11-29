@@ -18,15 +18,15 @@ const KEEPALIVE_MS = 30_000
 function wait(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('Stream cancelled'))
-    const timer = setTimeout(resolve, ms)
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer)
-        reject(new Error('Stream cancelled'))
-      },
-      { once: true },
-    )
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Error('Stream cancelled'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
 
@@ -48,12 +48,19 @@ export async function runStream({
   onEnded?: () => void
   signal?: AbortSignal
 }): Promise<() => void> {
+  let ownsSession = false
   const stop = () => {
     peer.close()
-    void xcloudStreamStop().catch(() => undefined)
+    if (ownsSession) {
+      ownsSession = false
+      void xcloudStreamStop().catch(() => undefined)
+    }
   }
   try {
+    if (signal?.aborted) throw new Error('Stream cancelled')
     await xcloudStreamStart(productId)
+    if (signal?.aborted) throw new Error('Stream cancelled')
+    ownsSession = true
     const deadline = Date.now() + PROVISION_TIMEOUT_MS
     let last: StreamStatus | null = null
     const report = (status: StreamStatus) => {

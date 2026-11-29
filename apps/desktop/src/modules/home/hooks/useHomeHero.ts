@@ -6,10 +6,19 @@ import { homeHero } from '../lib/homeHero'
 
 const NO_EXTRA: LibraryEntry[] = []
 
-/** Resolve the home hero from the selected entry, not just the first library page. */
+/** Resolve the home hero from the selected entry, fetching only if absent from loaded pages. */
 export function useHomeHero(entries: LibraryEntry[], extra: LibraryEntry[] = NO_EXTRA) {
   const heroGameId = useUiStore((s) => s.heroGameId)
-  const selected = useLibraryEntry(heroGameId)
+  const hasLocalEntry = useMemo(
+    () =>
+      Boolean(
+        heroGameId &&
+        (extra.some((entry) => entry.id === heroGameId) ||
+          entries.some((entry) => entry.id === heroGameId)),
+      ),
+    [entries, extra, heroGameId],
+  )
+  const selected = useLibraryEntry(hasLocalEntry ? null : heroGameId)
   return useMemo(
     () =>
       homeHero(

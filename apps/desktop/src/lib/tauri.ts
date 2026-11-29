@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { isTauriRuntime, mockInvoke } from '@/lib/devMockApi'
+import { safeHttpsUrl } from '@/lib/externalUrl'
 import type {
   CreateGameRequest,
   Game,
@@ -180,8 +181,10 @@ export async function getSetting<T = unknown>(key: string): Promise<T | null> {
   return run<T | null>('get_setting', { key })
 }
 
+const SENSITIVE_SETTING_RE = /ApiKey$/i
+
 export async function setSetting(key: string, value: unknown): Promise<void> {
-  if (!isTauriRuntime()) {
+  if (!isTauriRuntime() && !SENSITIVE_SETTING_RE.test(key)) {
     localStorage.setItem(
       `orbit.${key}`,
       typeof value === 'string' ? value : JSON.stringify(value),
@@ -782,13 +785,14 @@ export function launchXcloudLibraryGame(gameId: string) {
 
 /** Opens an https link in the default browser (a new tab in the dev mock). */
 export async function openExternalUrl(url: string) {
-  if (!url.startsWith('https://')) throw new Error('Only https links can be opened')
+  const safe = safeHttpsUrl(url)
+  if (!safe) throw new Error('Only https links can be opened')
   if (!isTauriRuntime()) {
-    window.open(url, '_blank', 'noopener')
+    window.open(safe, '_blank', 'noopener')
     return
   }
   const { openUrl } = await import('@tauri-apps/plugin-opener')
-  await openUrl(url)
+  await openUrl(safe)
 }
 
 /** Adds a catalog title to the library (Installed) without launching it. */

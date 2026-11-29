@@ -9,6 +9,7 @@ export function useSettingsControllerFocus() {
     if (!root) return
     const controls = new Map<HTMLElement, string>()
     let sequence = 0
+    let frame: number | null = null
     const sync = () => {
       for (const [element, id] of controls) {
         if (!root.contains(element)) {
@@ -33,12 +34,19 @@ export function useSettingsControllerFocus() {
           })
         })
     }
+    const scheduleSync = () => {
+      if (frame !== null) return
+      frame = requestAnimationFrame(() => {
+        frame = null
+        sync()
+      })
+    }
     sync()
     const unsubscribe = focusManager.subscribe((id) => {
       for (const [element, registered] of controls)
         element.dataset.focused = String(id === registered)
     })
-    const observer = new MutationObserver(sync)
+    const observer = new MutationObserver(scheduleSync)
     observer.observe(root, {
       childList: true,
       subtree: true,
@@ -46,6 +54,10 @@ export function useSettingsControllerFocus() {
       attributeFilter: ['disabled'],
     })
     return () => {
+      if (frame !== null) {
+        cancelAnimationFrame(frame)
+        frame = null
+      }
       observer.disconnect()
       unsubscribe()
       for (const [element, id] of controls) {

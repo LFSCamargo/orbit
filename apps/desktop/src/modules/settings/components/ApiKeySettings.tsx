@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, KeyRound, TestTube } from 'lucide-react'
 import { Focusable } from '@/components/focus/Focusable'
 import { useQueryClient } from '@tanstack/react-query'
@@ -88,6 +88,31 @@ export function ApiKeySettings() {
   const [autoEnrichOnImport, setAutoEnrichOnImport] = useState(true)
   const [cacheGameCount, setCacheGameCount] = useState<number | null>(null)
   const [apiTestMessage, setApiTestMessage] = useState<string | null>(null)
+  const savedTimersRef = useRef<
+    Partial<Record<'rawg' | 'theGamesDb' | 'steamGrid', number>>
+  >({})
+
+  useEffect(() => {
+    const timers = savedTimersRef.current
+    return () => {
+      for (const id of Object.values(timers)) {
+        if (id !== undefined) window.clearTimeout(id)
+      }
+    }
+  }, [])
+
+  const scheduleSavedReset = (
+    key: 'rawg' | 'theGamesDb' | 'steamGrid',
+    setSaved: (value: boolean) => void,
+  ) => {
+    const existing = savedTimersRef.current[key]
+    if (existing !== undefined) window.clearTimeout(existing)
+    setSaved(true)
+    savedTimersRef.current[key] = window.setTimeout(() => {
+      delete savedTimersRef.current[key]
+      setSaved(false)
+    }, 2000)
+  }
 
   useEffect(() => {
     void getSetting<string>('rawgApiKey')
@@ -109,20 +134,17 @@ export function ApiKeySettings() {
 
   const saveRawgKey = async () => {
     await setSetting('rawgApiKey', rawgApiKey.trim())
-    setRawgSaved(true)
-    window.setTimeout(() => setRawgSaved(false), 2000)
+    scheduleSavedReset('rawg', setRawgSaved)
   }
 
   const saveTheGamesDbKey = async () => {
     await setSetting('theGamesDbApiKey', theGamesDbApiKey.trim())
-    setTheGamesDbSaved(true)
-    window.setTimeout(() => setTheGamesDbSaved(false), 2000)
+    scheduleSavedReset('theGamesDb', setTheGamesDbSaved)
   }
 
   const saveSteamGridKey = async () => {
     await setSetting('steamGridDbApiKey', steamGridDbApiKey.trim())
-    setSteamGridSaved(true)
-    window.setTimeout(() => setSteamGridSaved(false), 2000)
+    scheduleSavedReset('steamGrid', setSteamGridSaved)
   }
 
   const toggleAutoEnrich = async () => {

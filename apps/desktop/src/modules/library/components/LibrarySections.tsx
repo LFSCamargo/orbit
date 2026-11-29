@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { clsx } from 'clsx'
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { Focusable } from '@/components/focus/Focusable'
@@ -10,11 +10,14 @@ import { LibraryEntryGrid } from './LibraryEntryGrid'
 
 /** Tiles shown per section before "Show more". */
 export const SECTION_PAGE_SIZE = 24
+/** Initial tiles shown per section during search before "Show more". */
+export const SEARCH_SECTION_PAGE_SIZE = 48
 
 /** The library split by where games play from (Steam for Mac, Steam for
  * Windows, Astris, Xbox Cloud Gaming, others). Each section collapses and
- * pages on its own; a search shows every section open. */
-export function LibrarySections({
+ * pages on its own; a search opens every section while keeping a bounded page
+ * cap so broad queries do not mount thousands of cards at once. */
+export const LibrarySections = memo(function LibrarySections({
   entries,
   screen = 'library',
   searching = false,
@@ -26,8 +29,9 @@ export function LibrarySections({
   const collapsed = useUiStore((s) => s.librarySectionsCollapsed)
   const setCollapsed = useUiStore((s) => s.setLibrarySectionsCollapsed)
   const [shown, setShown] = useState<Partial<Record<GameSource, number>>>({})
-  const sections = groupBySource(entries)
-  if (sections.length <= 1 && entries.length <= SECTION_PAGE_SIZE) {
+  const sections = useMemo(() => groupBySource(entries), [entries])
+  const defaultLimit = searching ? SEARCH_SECTION_PAGE_SIZE : SECTION_PAGE_SIZE
+  if (sections.length <= 1 && entries.length <= defaultLimit) {
     return <LibraryEntryGrid entries={entries} screen={screen} />
   }
   const allCollapsed = sections.every((section) => collapsed.includes(section.source))
@@ -60,9 +64,7 @@ export function LibrarySections({
         offset += section.entries.length
         const label = SOURCE_LABELS[section.source]
         const open = searching || !collapsed.includes(section.source)
-        const limit = searching
-          ? section.entries.length
-          : (shown[section.source] ?? SECTION_PAGE_SIZE)
+        const limit = shown[section.source] ?? defaultLimit
         const visible = section.entries.slice(0, limit)
         const remaining = section.entries.length - visible.length
         const panelId = `${screen}-section-${section.source}`
@@ -127,4 +129,4 @@ export function LibrarySections({
       })}
     </div>
   )
-}
+})

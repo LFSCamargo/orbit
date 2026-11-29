@@ -121,3 +121,69 @@ it('selects bundled artwork, persists the selection, and restores it on hydrate'
   expect(document.documentElement.dataset.theme).toBe('cyberpunk-2077')
   expect(loadThemeBranding).not.toHaveBeenCalled()
 })
+
+it('sanitizes untrusted theme CSS custom properties and falls back safely', () => {
+  const malicious = {
+    ...BUILT_IN_THEMES[0],
+    id: 'custom-untrusted',
+    kind: 'custom' as const,
+    radius: '999px; background: url(https://evil.example)',
+    cardRadius: '20rem',
+    blur: '120px',
+    motion: {
+      duration: '15s',
+      easing: 'cubic-bezier(0.1, 0.2, 0.3, 0.4); color: red',
+    },
+    fonts: {
+      display: 'Inter"; } body { background: url(https://evil.example) }',
+      body: 'A'.repeat(80),
+    },
+  }
+  useThemeStore.getState().applyTheme(malicious)
+  const root = document.documentElement
+  expect(root.style.getPropertyValue('--orbit-radius')).toBe('1.5rem')
+  expect(root.style.getPropertyValue('--orbit-card-radius')).toBe('1.125rem')
+  expect(root.style.getPropertyValue('--orbit-blur')).toBe('28px')
+  expect(root.style.getPropertyValue('--orbit-motion-duration')).toBe('0.4s')
+  expect(root.style.getPropertyValue('--orbit-motion-easing')).toBe(
+    'cubic-bezier(0.16, 1, 0.3, 1)',
+  )
+  expect(root.style.getPropertyValue('--orbit-font-display')).toBe(
+    '"-apple-system", system-ui, sans-serif',
+  )
+  expect(root.style.getPropertyValue('--orbit-font-body')).toBe(
+    '"-apple-system", system-ui, sans-serif',
+  )
+})
+
+it('accepts valid bounded theme CSS custom properties and strips font quotes/newlines', () => {
+  const custom = {
+    ...BUILT_IN_THEMES[0],
+    id: 'custom-valid',
+    kind: 'custom' as const,
+    radius: '24px',
+    cardRadius: '1.5rem',
+    blur: '40px',
+    motion: {
+      duration: '350ms',
+      easing: 'ease-in-out',
+    },
+    fonts: {
+      display: '"SF Pro Display"\n',
+      body: 'Inter_Tight-Regular',
+    },
+  }
+  useThemeStore.getState().applyTheme(custom)
+  const root = document.documentElement
+  expect(root.style.getPropertyValue('--orbit-radius')).toBe('24px')
+  expect(root.style.getPropertyValue('--orbit-card-radius')).toBe('1.5rem')
+  expect(root.style.getPropertyValue('--orbit-blur')).toBe('40px')
+  expect(root.style.getPropertyValue('--orbit-motion-duration')).toBe('350ms')
+  expect(root.style.getPropertyValue('--orbit-motion-easing')).toBe('ease-in-out')
+  expect(root.style.getPropertyValue('--orbit-font-display')).toBe(
+    '"SF Pro Display", system-ui, sans-serif',
+  )
+  expect(root.style.getPropertyValue('--orbit-font-body')).toBe(
+    '"Inter_Tight-Regular", system-ui, sans-serif',
+  )
+})

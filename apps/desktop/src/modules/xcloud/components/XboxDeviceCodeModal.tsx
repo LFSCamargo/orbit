@@ -8,6 +8,7 @@ import { Spinner } from '@/components/feedback/Spinner'
 import { Focusable } from '@/components/focus/Focusable'
 import { useOverlayBack } from '@/controllers/overlayStack'
 import { useModalFocus } from '@/hooks/useModalFocus'
+import { safeHttpsUrl } from '@/lib/externalUrl'
 import {
   openExternalUrl,
   xboxDeviceCancel,
@@ -85,7 +86,9 @@ export function XboxDeviceCodeModal({
 
   const error = start.error ?? poll.error
   const code = start.data?.userCode
-  const link = start.data?.verificationUri ?? 'https://www.microsoft.com/link'
+  const safeLink = safeHttpsUrl(
+    start.data?.verificationUri ?? 'https://www.microsoft.com/link',
+  )
   const loading = start.isFetching
 
   return createPortal(
@@ -121,7 +124,21 @@ export function XboxDeviceCodeModal({
             <p className="mt-2 leading-relaxed text-orbit-muted">
               On your phone or computer, go to{' '}
               <strong className="text-orbit-foreground">
-                <a href={link}>{link.replace(/^https:\/\/(www\.)?/, '')}</a>
+                {safeLink ? (
+                  <a
+                    href={safeLink}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={(event) => {
+                      event.preventDefault()
+                      void openExternalUrl(safeLink)
+                    }}
+                  >
+                    {safeLink.replace(/^https:\/\/(www\.)?/, '')}
+                  </a>
+                ) : (
+                  'microsoft.com/link'
+                )}
               </strong>{' '}
               and enter this code.
             </p>
@@ -184,16 +201,18 @@ export function XboxDeviceCodeModal({
                     <Copy size={16} />
                     Copy
                   </Focusable>
-                  <Focusable
-                    focusId="xbox-device-open"
-                    group="xbox-device"
-                    order={3}
-                    onClick={() => void openExternalUrl(link)}
-                    className={PRIMARY}
-                  >
-                    <ExternalLink size={16} />
-                    Open page
-                  </Focusable>
+                  {safeLink && (
+                    <Focusable
+                      focusId="xbox-device-open"
+                      group="xbox-device"
+                      order={3}
+                      onClick={() => void openExternalUrl(safeLink)}
+                      className={PRIMARY}
+                    >
+                      <ExternalLink size={16} />
+                      Open page
+                    </Focusable>
+                  )}
                 </>
               )}
             </div>

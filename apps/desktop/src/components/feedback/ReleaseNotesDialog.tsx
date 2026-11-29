@@ -11,7 +11,9 @@ import { Focusable } from '@/components/focus/Focusable'
 import { buttonClass } from '@/components/ui/button'
 import { useOverlayBack } from '@/controllers/overlayStack'
 import { useModalFocus } from '@/hooks/useModalFocus'
+import { safeHttpsUrl } from '@/lib/externalUrl'
 import { parseReleaseNotes } from '@/lib/releaseNotes'
+import { openExternalUrl } from '@/lib/tauri'
 
 export function releasedOn(iso: string | null): string | null {
   if (!iso) return null
@@ -146,6 +148,7 @@ export function ReleaseNotesDialog({
   error,
 }: ReleaseNotesDialogProps) {
   useModalFocus(open, id, `${id}-accept`)
+  const safeReleaseUrl = safeHttpsUrl(releaseUrl)
   const dismiss = () => {
     if (!busy) onDismiss()
   }
@@ -206,11 +209,15 @@ export function ReleaseNotesDialog({
             >
               <h3 className="mb-3 text-sm font-semibold">What’s new</h3>
               <ReleaseNotes notes={notes} />
-              {releaseUrl && (
+              {safeReleaseUrl && (
                 <a
-                  href={releaseUrl}
+                  href={safeReleaseUrl}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(event) => {
+                    event.preventDefault()
+                    void openExternalUrl(safeReleaseUrl)
+                  }}
                   className="mt-4 inline-flex items-center gap-1.5 text-xs text-orbit-muted underline-offset-4 hover:text-orbit-foreground hover:underline"
                 >
                   Release page <ExternalLink size={12} />

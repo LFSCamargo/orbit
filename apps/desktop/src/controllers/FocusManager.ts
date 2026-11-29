@@ -33,18 +33,34 @@ function isNavigable(element: HTMLElement): boolean {
     : true
 }
 
-/** The part of the window `element` is drawn in, clipped by scrolling ancestors. */
-function visibleBox(element: HTMLElement) {
+/**
+ * The part of the window `element` is drawn in, clipped by scrolling ancestors.
+ * Accepts an optional per-pass cache so ancestor style/rect reads run once per unique parent.
+ */
+function visibleBox(
+  element: HTMLElement,
+  overflowCache?: Map<HTMLElement, DOMRect | null>,
+) {
   const rect = element.getBoundingClientRect()
   let top = Math.max(rect.top, 0)
   let bottom = Math.min(rect.bottom, window.innerHeight)
   let left = Math.max(rect.left, 0)
   let right = Math.min(rect.right, window.innerWidth)
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    const style = window.getComputedStyle(parent)
-    if (!/auto|scroll|hidden|clip/.test(style.overflowY + style.overflowX)) continue
-    const box = parent.getBoundingClientRect()
-    if (box.width === 0 && box.height === 0) continue
+    let box: DOMRect | null
+    if (overflowCache?.has(parent)) {
+      box = overflowCache.get(parent) ?? null
+    } else {
+      const style = window.getComputedStyle(parent)
+      if (!/auto|scroll|hidden|clip/.test(style.overflowY + style.overflowX)) {
+        box = null
+      } else {
+        const measured = parent.getBoundingClientRect()
+        box = measured.width === 0 && measured.height === 0 ? null : measured
+      }
+      overflowCache?.set(parent, box)
+    }
+    if (!box) continue
     top = Math.max(top, box.top)
     bottom = Math.min(bottom, box.bottom)
     left = Math.max(left, box.left)
@@ -53,18 +69,36 @@ function visibleBox(element: HTMLElement) {
   return { rect, top, bottom, left, right }
 }
 
-/** The nearest ancestor that scrolls, or null for the window. */
-function scrollParent(element: HTMLElement): HTMLElement | null {
+/** The nearest ancestor that scrolls, or null for the window. Memoizable per pass. */
+function scrollParent(
+  element: HTMLElement,
+  cache?: Map<HTMLElement, HTMLElement | null>,
+): HTMLElement | null {
+  const chain: HTMLElement[] = []
+  let found: HTMLElement | null = null
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    if (/auto|scroll|overlay/.test(window.getComputedStyle(parent).overflowY))
-      return parent
+    if (cache?.has(parent)) {
+      found = cache.get(parent) ?? null
+      break
+    }
+    if (/auto|scroll|overlay/.test(window.getComputedStyle(parent).overflowY)) {
+      found = parent
+      break
+    }
+    chain.push(parent)
   }
-  return null
+  if (cache) {
+    for (const item of chain) cache.set(item, found)
+  }
+  return found
 }
 
 /** Off screen means a laid-out control with none of it showing. Unknown layout counts as on screen. */
-function isOffScreen(element: HTMLElement): boolean {
-  const { rect, top, bottom, left, right } = visibleBox(element)
+function isOffScreen(
+  element: HTMLElement,
+  overflowCache?: Map<HTMLElement, DOMRect | null>,
+): boolean {
+  const { rect, top, bottom, left, right } = visibleBox(element, overflowCache)
   if (rect.width === 0 && rect.height === 0) return false
   return bottom <= top || right <= left
 }
@@ -220,15 +254,25 @@ export class FocusManager {
     }
   }
 
+  /** Single-pass O(n) scan for the lowest-order node matching `predicate`. */
+  private findMinOrder(
+    predicate: (node: FocusableNode) => boolean,
+  ): FocusableNode | null {
+    let best: FocusableNode | null = null
+    for (const node of this.nodes.values()) {
+      if (!predicate(node)) continue
+      if (!best || node.order < best.order) best = node
+    }
+    return best
+  }
+
   unregister(id: string) {
     const removed = this.nodes.get(id)
     this.nodes.delete(id)
     if (this.focusedId !== id) return
 
     const sameGroup = removed
-      ? [...this.nodes.values()]
-          .filter((node) => !node.disabled && node.group === removed.group)
-          .sort((a, b) => a.order - b.order)[0]
+      ? this.findMinOrder((node) => !node.disabled && node.group === removed.group)
       : null
     const fallback =
       sameGroup ??
@@ -303,9 +347,11 @@ export class FocusManager {
   }
 
   popFocus() {
-    const previous = this.focusStack.pop() ?? this.firstEnabled()?.id ?? null
+    const previous = this.focusStack.pop()
+    const node = previous ? this.nodes.get(previous) : null
+    const target = node && !node.disabled ? previous! : (this.firstEnabled()?.id ?? null)
     // Closing returns DOM focus to the control that opened it.
-    this.setFocus(previous, { dom: true })
+    this.setFocus(target, { dom: true })
   }
 
   restoreFocus(preferredId?: string | null) {
@@ -391,12 +437,19 @@ export class FocusManager {
   /**
    * Reading-order first (down/right) or last (up/left) node showing on screen,
    * preferring the pane `from` scrolled in so fixed toolbars are not picked.
+   * Memoizes ancestor overflow/scroll lookups per call to avoid repeated style queries.
    * O(n log n).
    */
   private firstOnScreen(direction: FocusDirection, from: HTMLElement) {
-    const visible = this.candidates().filter((node) => !isOffScreen(node.element))
-    const pane = scrollParent(from)
-    const inPane = visible.filter((node) => scrollParent(node.element) === pane)
+    const overflowCache = new Map<HTMLElement, DOMRect | null>()
+    const scrollCache = new Map<HTMLElement, HTMLElement | null>()
+    const visible = this.candidates().filter(
+      (node) => !isOffScreen(node.element, overflowCache),
+    )
+    const pane = scrollParent(from, scrollCache)
+    const inPane = visible.filter(
+      (node) => scrollParent(node.element, scrollCache) === pane,
+    )
     const shown = (inPane.length ? inPane : visible)
       .map((node) => ({ node, rect: node.element.getBoundingClientRect() }))
       .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left)
@@ -433,9 +486,9 @@ export class FocusManager {
       return
     }
 
-    const fallback = [...this.nodes.values()]
-      .filter((node) => !node.disabled && !navGroups.has(node.group))
-      .sort((a, b) => a.order - b.order)[0]
+    const fallback = this.findMinOrder(
+      (node) => !node.disabled && !navGroups.has(node.group),
+    )
 
     if (fallback) {
       this.setFocus(fallback.id)
@@ -443,18 +496,14 @@ export class FocusManager {
   }
 
   private firstInGroup(group: string) {
-    return [...this.nodes.values()]
-      .filter((node) => !node.disabled && node.group === group)
-      .sort((a, b) => a.order - b.order)[0]
+    return this.findMinOrder((node) => !node.disabled && node.group === group)
   }
 
   private firstEnabled() {
     if (this.groupTrap && this.groupPreference) {
       return this.firstInGroup(this.groupPreference)
     }
-    return [...this.nodes.values()]
-      .filter((node) => !node.disabled)
-      .sort((a, b) => a.order - b.order)[0]
+    return this.findMinOrder((node) => !node.disabled)
   }
 
   /** Debug helper: list registered focusables. */

@@ -1,73 +1,74 @@
-import { cleanup, renderHook } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { useHomeHero } from '../useHomeHero'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, renderHook, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getLibraryEntry } from '@/lib/tauri'
 import { useUiStore } from '@/stores/ui.store'
 import type { LibraryEntry } from '@/types/library'
-import type { Game } from '@/types/game'
+import { useHomeHero } from '../useHomeHero'
 
-const selected = vi.hoisted(() => ({ data: undefined as LibraryEntry | undefined }))
-
-vi.mock('@/hooks/useLibrary', () => ({
-  useLibraryEntry: () => selected,
+vi.mock('@/lib/tauri', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/tauri')>()),
+  getLibraryEntry: vi.fn(),
 }))
 
-function entry(id: string, extra: Partial<Game> = {}): LibraryEntry {
+function makeEntry(id: string, title: string): LibraryEntry {
   return {
     id,
-    steamAppId: id.startsWith('steam:') ? id.slice(6) : null,
-    owned: true,
-    preferredInstallationId: null,
-    installations: [],
+    steamAppId: null,
     game: {
       id,
-      title: extra.title ?? id,
-      sortTitle: extra.title ?? id,
-      provider: 'steam',
+      title,
+      sortTitle: title.toLowerCase(),
+      provider: 'native',
       platform: 'macos',
-      launchConfig: { type: 'steam', appId: '1' },
-      artwork: extra.artwork ?? { hero: `https://cdn.example/${id}-hero.jpg` },
+      launchConfig: { type: 'open-file', filePath: `/Applications/${title}.app` },
+      artwork: {},
       favorite: false,
       hidden: false,
-      dateAdded: extra.dateAdded ?? '2026-01-01T00:00:00Z',
-      lastPlayedAt: extra.lastPlayedAt,
+      dateAdded: '2026-01-01T00:00:00Z',
       totalPlaytimeSeconds: 0,
       achievements: [],
-      ...extra,
     },
+    installations: [],
+    owned: true,
+    preferredInstallationId: null,
   }
 }
 
-afterEach(() => {
-  cleanup()
-  selected.data = undefined
-  useUiStore.setState({ heroGameId: null })
-})
+describe('useHomeHero IPC gating', () => {
+  beforeEach(() => {
+    vi.mocked(getLibraryEntry).mockReset().mockResolvedValue(null)
+    useUiStore.setState({ heroGameId: null })
+  })
 
-it('keeps the selected game when it is missing from the first library page', () => {
-  const league = entry('steam:lol', {
-    title: 'League of Legends',
-    lastPlayedAt: '2026-11-01T00:00:00Z',
-  })
-  const resident = entry('steam:883710', {
-    title: 'Resident Evil 2',
-    dateAdded: '2026-02-01T00:00:00Z',
-  })
-  selected.data = resident
-  useUiStore.setState({ heroGameId: resident.id })
-  const { result } = renderHook(() => useHomeHero([league]))
-  expect(result.current?.id).toBe(resident.id)
-  expect(result.current?.game.title).toBe('Resident Evil 2')
-})
+  afterEach(cleanup)
 
-it('falls back to the latest listed game when nothing is selected', () => {
-  const older = entry('steam:10', {
-    title: 'Portal',
-    lastPlayedAt: '2026-01-01T00:00:00Z',
+  it('skips getLibraryEntry when heroGameId is already in entries', () => {
+    const entry = makeEntry('local-1', 'Hades')
+    useUiStore.setState({ heroGameId: 'local-1' })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    )
+
+    const { result } = renderHook(() => useHomeHero([entry]), { wrapper })
+    expect(result.current?.id).toBe('local-1')
+    expect(getLibraryEntry).not.toHaveBeenCalled()
   })
-  const recent = entry('steam:1091500', {
-    title: 'Cyberpunk 2077',
-    lastPlayedAt: '2026-11-01T00:00:00Z',
+
+  it('fetches getLibraryEntry when heroGameId is absent from entries and extra', async () => {
+    const entry = makeEntry('local-1', 'Hades')
+    const remote = makeEntry('remote-2', 'Celeste')
+    vi.mocked(getLibraryEntry).mockResolvedValue(remote)
+    useUiStore.setState({ heroGameId: 'remote-2' })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    )
+
+    const { result } = renderHook(() => useHomeHero([entry]), { wrapper })
+    await waitFor(() => expect(result.current?.id).toBe('remote-2'))
+    expect(getLibraryEntry).toHaveBeenCalledWith('remote-2')
   })
-  const { result } = renderHook(() => useHomeHero([older, recent]))
-  expect(result.current?.id).toBe(recent.id)
 })

@@ -163,3 +163,50 @@ it('does not skip a two-column row between full-width buttons in an overlay', ()
   manager.move('up')
   expect(manager.getFocusedId()).toBe('continue')
 })
+
+it('falls back to first enabled node in popFocus when previous focus was removed or disabled', () => {
+  const manager = new FocusManager()
+  place(manager, 'first', { x: 0, y: 0 })
+  const opener = place(manager, 'opener', { x: 0, y: 80 })
+  place(manager, 'modal-btn', { x: 0, y: 160 })
+
+  manager.setFocus('opener', { scroll: false })
+  manager.pushFocus('modal-btn')
+  expect(manager.getFocusedId()).toBe('modal-btn')
+
+  // Opener unmounts while modal is open.
+  manager.unregister('opener')
+  opener.remove()
+  manager.popFocus()
+  expect(manager.getFocusedId()).toBe('first')
+
+  // Disabled opener also falls back rather than leaving focus stuck.
+  const disabledOpener = place(manager, 'disabled-opener', { x: 0, y: 240 })
+  manager.setFocus('disabled-opener', { scroll: false })
+  manager.pushFocus('modal-btn')
+  manager.register({
+    id: 'disabled-opener',
+    element: disabledOpener,
+    group: 'page',
+    order: 2,
+    disabled: true,
+  })
+  manager.popFocus()
+  expect(manager.getFocusedId()).toBe('first')
+})
+
+it('picks the lowest-order remaining sibling in the same group when unregistering the focused node', () => {
+  const manager = new FocusManager()
+  const make = (id: string, group: string, order: number) => {
+    const element = document.createElement('button')
+    document.body.append(element)
+    manager.register({ id, element, group, order })
+  }
+  make('other-0', 'nav', 0)
+  make('grid-5', 'grid', 5)
+  make('grid-2', 'grid', 2)
+  make('grid-3', 'grid', 3)
+  manager.setFocus('grid-2', { scroll: false })
+  manager.unregister('grid-2')
+  expect(manager.getFocusedId()).toBe('grid-3')
+})

@@ -79,10 +79,12 @@ export function useCompressionEvents() {
       syncCompressionToast(previous, payload)
       previous = payload
       client.setQueryData(COMPRESSION_QUERY, payload)
-    }).then((unlisten) => {
-      if (active) stop = unlisten
-      else unlisten()
     })
+      .then((unlisten) => {
+        if (active) stop = unlisten
+        else unlisten()
+      })
+      .catch(() => undefined)
     return () => {
       active = false
       stop?.()

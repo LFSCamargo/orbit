@@ -3,6 +3,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { useLaunchProgress } from '../useLaunchProgress'
 import { useLaunchStore } from '@/stores/launch.store'
 
+const runtime = vi.hoisted(() => ({ isTauri: true }))
+vi.mock('@/lib/devMockApi', () => ({ isTauriRuntime: () => runtime.isTauri }))
+
 const callbacks = vi.hoisted(
   () => new Map<string, (event: { payload: unknown }) => void>(),
 )
@@ -16,6 +19,8 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 afterEach(() => {
   cleanup()
+  runtime.isTauri = true
+  callbacks.clear()
   useLaunchStore.getState().clear()
 })
 
@@ -130,4 +135,31 @@ it('explains the graphics fallback after a startup crash', async () => {
     })
   })
   expect(useLaunchStore.getState().launch?.message).toMatch(/DirectX 11/)
+})
+
+it('unregisters listeners that resolve after unmount and skips outside Tauri runtime', async () => {
+  const { listen } = await import('@tauri-apps/api/event')
+  const listenMock = vi.mocked(listen)
+  const resolvers: Array<(stop: () => void) => void> = []
+  const unlisteners = [vi.fn(), vi.fn(), vi.fn(), vi.fn()]
+  listenMock.mockImplementation(
+    () =>
+      new Promise<() => void>((resolve) => {
+        resolvers.push(resolve)
+      }),
+  )
+
+  const view = renderHook(useLaunchProgress)
+  expect(resolvers).toHaveLength(4)
+  view.unmount()
+
+  resolvers.forEach((resolve, index) => resolve(unlisteners[index]!))
+  await waitFor(() => {
+    for (const unlisten of unlisteners) expect(unlisten).toHaveBeenCalledTimes(1)
+  })
+
+  listenMock.mockClear()
+  runtime.isTauri = false
+  renderHook(useLaunchProgress)
+  expect(listenMock).not.toHaveBeenCalled()
 })

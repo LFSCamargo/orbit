@@ -186,3 +186,31 @@ it('absorbs a failed Steam startup refresh without breaking boot', async () => {
   renderHook(() => useSteamStartupSync(), { wrapper })
   await waitFor(() => expect(refreshSteamWindowsLibrary).toHaveBeenCalledTimes(1))
 })
+
+it('does not re-render callers of useRuntimeAutoUpdate on download progress ticks', () => {
+  prefs({ autoUpdateRuntimes: false })
+  let renders = 0
+  renderHook(
+    () => {
+      renders += 1
+      useRuntimeAutoUpdate()
+    },
+    { wrapper },
+  )
+  const initialRenders = renders
+  useDownloadStore.getState().start({ key: 'steam:42', label: 'Portal' })
+  useDownloadStore.getState().update('steam:42', {
+    phase: 'Downloading',
+    component: 'Portal',
+    downloadedBytes: 1024,
+    totalBytes: 4096,
+  })
+  useDownloadStore.getState().update('steam:42', {
+    phase: 'Downloading',
+    component: 'Portal',
+    downloadedBytes: 2048,
+    totalBytes: 4096,
+  })
+  useDownloadStore.getState().finish('steam:42')
+  expect(renders).toBe(initialRenders)
+})

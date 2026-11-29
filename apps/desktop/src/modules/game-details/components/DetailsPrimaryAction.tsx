@@ -35,7 +35,12 @@ export function DetailsPrimaryAction({
   const setSettingsTab = useUiStore((state) => state.setSettingsTab)
   const [cancelling, setCancelling] = useState(false)
   const [installing, setInstalling] = useState<InstallRequest | null>(null)
-  const tasks = useDownloadStore((state) => state.tasks)
+  const downloadKey = entry.steamAppId ? `steam:${entry.steamAppId}` : null
+  const hasActiveTask = useDownloadStore((state) => {
+    if (!downloadKey) return false
+    const task = state.tasks[downloadKey]
+    return Boolean(task && task.progress?.phase !== 'Ready')
+  })
   const queue = useDownloadQueue()
   const action = detailsPrimaryAction({
     entry,
@@ -44,12 +49,8 @@ export function DetailsPrimaryAction({
     cancelling,
     signedIn,
   })
-  const downloadKey = entry.steamAppId ? `steam:${entry.steamAppId}` : null
-  const task = downloadKey ? tasks[downloadKey] : undefined
   const waiting = queuePosition(queue, entry.steamAppId)
-  const downloading =
-    queue.active?.appId === entry.steamAppId ||
-    Boolean(task && task.progress?.phase !== 'Ready')
+  const downloading = queue.active?.appId === entry.steamAppId || hasActiveTask
   // Steam is writing this game's files: Install and Play wait for it. Progress
   // lives in the status panel beside the command bar and in a toast.
   const busy = downloading || waiting !== null

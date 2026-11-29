@@ -8,7 +8,6 @@ import {
 } from '@/components/game/InstallLocationDialog'
 import { Drawer, DrawerReveal } from '@/components/ui/drawer'
 import { useDownloadQueue } from '@/hooks/useDownloadQueue'
-import { useNetworkStats } from '@/hooks/useNetworkStats'
 import { useSteamWindows } from '@/hooks/useSteamWindows'
 import { useUiStore } from '@/stores/ui.store'
 import { selectActive, selectCompleted, useDownloadStore } from '@/lib/downloadProgress'
@@ -22,7 +21,7 @@ import {
 import { ConnectSteamCard } from './downloads/ConnectSteamCard'
 import { DownloadRow } from './downloads/DownloadRow'
 import { EmptyCard } from './downloads/EmptyCard'
-import { NetworkCard } from './downloads/NetworkCard'
+import { LiveNetworkCard } from './downloads/LiveNetworkCard'
 import { PlayedRow } from './downloads/PlayedRow'
 import { playedNotInstalled } from './downloads/playedNotInstalled'
 import { SectionHeading } from './downloads/SectionHeading'
@@ -45,7 +44,6 @@ export function SteamActivitySidebar({ onClose }: { onClose: () => void }) {
   const failures = useDownloadStore((state) => state.failures)
   const clear = useDownloadStore((state) => state.clear)
   const clearCompleted = useDownloadStore((state) => state.clearCompleted)
-  const network = useNetworkStats()
   const [installing, setInstalling] = useState<InstallRequest | null>(null)
 
   const active = selectActive(tasks)
@@ -77,7 +75,7 @@ export function SteamActivitySidebar({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <DrawerReveal index={1}>
-            <NetworkCard stats={network.stats} samples={network.samples} />
+            <LiveNetworkCard />
           </DrawerReveal>
 
           <DrawerReveal

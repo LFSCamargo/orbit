@@ -4,7 +4,11 @@ import { focusManager } from '@/controllers/FocusManager'
 import type { Game } from '@/types/game'
 import type { LibraryEntry } from '@/types/library'
 import { LibraryEntryGrid } from '../LibraryEntryGrid'
-import { LibrarySections, SECTION_PAGE_SIZE } from '../LibrarySections'
+import {
+  LibrarySections,
+  SEARCH_SECTION_PAGE_SIZE,
+  SECTION_PAGE_SIZE,
+} from '../LibrarySections'
 import { useUiStore } from '@/stores/ui.store'
 
 const game: Game = {
@@ -152,6 +156,22 @@ it('opens every section and shows every match while searching', () => {
   const mac = screen.getByRole('region', { name: /Steam · Mac/ })
   expect(mac.querySelectorAll('[role="listitem"]')).toHaveLength(SECTION_PAGE_SIZE + 5)
   expect(screen.queryByRole('button', { name: 'Collapse all' })).toBeNull()
+})
+
+it('paginates large search results instead of rendering thousands of cards at once', () => {
+  useUiStore.setState({ librarySectionsCollapsed: ['steam-mac'] })
+  render(
+    <LibrarySections
+      searching
+      entries={[...many(SEARCH_SECTION_PAGE_SIZE + 10, entry, 'mac'), windowsEntry]}
+    />,
+  )
+  const mac = screen.getByRole('region', { name: /Steam · Mac/ })
+  expect(mac.querySelectorAll('[role="listitem"]')).toHaveLength(SEARCH_SECTION_PAGE_SIZE)
+  fireEvent.click(screen.getByRole('button', { name: 'Show more · 10 left' }))
+  expect(mac.querySelectorAll('[role="listitem"]')).toHaveLength(
+    SEARCH_SECTION_PAGE_SIZE + 10,
+  )
 })
 
 it('keeps cloud game tiles to the card itself, with Play on the details page', () => {

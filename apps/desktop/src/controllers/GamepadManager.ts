@@ -4,7 +4,6 @@ import {
   mappingForFamily,
   type ControllerAction,
   type ControllerFamily,
-  type MappedButtons,
 } from './ControllerMapping'
 import { listPads } from './nativePads'
 import { INITIAL_REPEAT_MS, REPEAT_MS, StickNavigator } from './stickNavigator'
@@ -66,7 +65,6 @@ export class GamepadManager {
   private sticks = new Map<string, StickNavigator>()
   private lastTickAt = 0
   private family: ControllerFamily = 'generic'
-  private mapping: MappedButtons = mappingForFamily('generic')
   private connectedId: string | null = null
   private activityListeners = new Set<() => void>()
   private connectionListeners = new Set<() => void>()
@@ -173,16 +171,33 @@ export class GamepadManager {
     }
   }
 
+  private pruneDisconnected(activeIds: Set<string>) {
+    for (const id of this.buttonStates.keys()) {
+      if (!activeIds.has(id)) this.buttonStates.delete(id)
+    }
+    for (const id of this.sticks.keys()) {
+      if (!activeIds.has(id)) this.sticks.delete(id)
+    }
+  }
+
   private refreshConnected() {
     const pads = listPads()
-    this.setConnected(pads.find((entry) => entry)?.id ?? null)
+    const activeIds = new Set<string>()
+    let firstSeen: string | null = null
+    for (const entry of pads) {
+      if (!entry) continue
+      activeIds.add(entry.id)
+      firstSeen ??= entry.id
+    }
+    this.pruneDisconnected(activeIds)
+    if (this.connectedId && activeIds.has(this.connectedId)) return
+    this.setConnected(firstSeen)
   }
 
   private setConnected(id: string | null) {
     if (this.connectedId === id) return
     this.connectedId = id
     this.family = id ? detectControllerFamily(id) : 'generic'
-    this.mapping = mappingForFamily(this.family)
     for (const listener of this.connectionListeners) listener()
   }
 
@@ -197,12 +212,17 @@ export class GamepadManager {
     }
   }
 
-  private emit(action: ControllerAction, repeating: boolean) {
+  private emit(
+    action: ControllerAction,
+    repeating: boolean,
+    gamepadId: string,
+    family: ControllerFamily,
+  ) {
     if (this.priming) return
     const event: GamepadActionEvent = {
       action,
-      family: this.family,
-      gamepadId: this.connectedId ?? 'unknown',
+      family,
+      gamepadId,
       repeating,
     }
     for (const handler of this.handlers) {
@@ -230,20 +250,36 @@ export class GamepadManager {
     const dt = this.lastTickAt > 0 ? Math.min(now - this.lastTickAt, 32) : 16
     this.lastTickAt = now
 
-    let seen: string | null = null
+    const activeIds = new Set<string>()
+    let firstSeen: string | null = null
+    let activeInputPadId: string | null = null
     for (const pad of pads) {
       if (!pad) continue
-      seen ??= pad.id
-      if (this.connectedId !== pad.id) this.setConnected(pad.id)
-      this.readPad(pad, now, dt)
+      activeIds.add(pad.id)
+      firstSeen ??= pad.id
+      if (this.readPad(pad, now, dt)) {
+        activeInputPadId = pad.id
+      }
     }
+    this.pruneDisconnected(activeIds)
     this.priming = false
-    if (seen === null) this.setConnected(null)
+    // Update active pad once per frame: prefer the pad that produced input,
+    // else keep the current connected pad if still present, else first seen.
+    if (firstSeen === null) {
+      this.setConnected(null)
+    } else if (activeInputPadId !== null) {
+      this.setConnected(activeInputPadId)
+    } else if (!this.connectedId || !activeIds.has(this.connectedId)) {
+      this.setConnected(firstSeen)
+    }
     this.schedule()
   }
 
-  private readPad(pad: Gamepad, now: number, dt: number) {
+  private readPad(pad: Gamepad, now: number, dt: number): boolean {
     const states = this.ensureStates(pad.id)
+    const family = detectControllerFamily(pad.id)
+    const mapping = mappingForFamily(family)
+    let producedInput = false
 
     for (let index = 0; index < pad.buttons.length; index += 1) {
       const button = pad.buttons[index]
@@ -252,9 +288,12 @@ export class GamepadManager {
       const wasPressed = prev?.pressed ?? false
       if (pressed === wasPressed && !pressed) continue
 
-      const action = actionFromButton(index, this.mapping)
+      const action = actionFromButton(index, mapping)
       if (pressed && !wasPressed) {
-        if (action) this.emit(action, false)
+        if (action) {
+          this.emit(action, false, pad.id, family)
+          if (!this.priming) producedInput = true
+        }
         states.set(index, { pressed: true, holdStartedAt: now, lastRepeatAt: now })
       } else if (!pressed) {
         states.set(index, { pressed: false, holdStartedAt: null, lastRepeatAt: null })
@@ -262,7 +301,8 @@ export class GamepadManager {
         const holdStartedAt = prev.holdStartedAt ?? now
         const lastRepeatAt = prev.lastRepeatAt ?? now
         if (now - holdStartedAt >= INITIAL_REPEAT_MS && now - lastRepeatAt >= REPEAT_MS) {
-          this.emit(action, true)
+          this.emit(action, true, pad.id, family)
+          if (!this.priming) producedInput = true
           prev.lastRepeatAt = now
         }
       }
@@ -275,9 +315,12 @@ export class GamepadManager {
       this.sticks.set(pad.id, stick)
     }
     const step = stick.update(pad.axes[0] ?? 0, pad.axes[1] ?? 0, now)
-    if (step) this.emit(step.action, step.repeating)
+    if (step) {
+      this.emit(step.action, step.repeating, pad.id, family)
+      if (!this.priming) producedInput = true
+    }
 
-    if (this.scrollHandlers.size === 0) return
+    if (this.scrollHandlers.size === 0) return producedInput
     const scrollX = this.scrollAxisValue(pad.axes[2] ?? 0)
     const scrollY = this.scrollAxisValue(pad.axes[3] ?? 0)
     if (scrollX !== 0 || scrollY !== 0) {
@@ -285,7 +328,9 @@ export class GamepadManager {
         scrollX * SCROLL_SPEED_PX_PER_MS * dt,
         scrollY * SCROLL_SPEED_PX_PER_MS * dt,
       )
+      if (!this.priming) producedInput = true
     }
+    return producedInput
   }
 
   private scrollAxisValue(value: number): number {

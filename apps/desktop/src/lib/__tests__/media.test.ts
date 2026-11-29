@@ -16,6 +16,12 @@ describe('cssUrl', () => {
   it('escapes quotes and backslashes', () => {
     expect(cssUrl('path\\with"quote')).toBe('url("path\\\\with\\"quote")')
   })
+
+  it('strips CR, LF, and NUL control characters', () => {
+    expect(cssUrl('https://cdn.example/a\r\n\0.png')).toBe(
+      'url("https://cdn.example/a.png")',
+    )
+  })
 })
 
 describe('mediaSrc', () => {
@@ -25,6 +31,16 @@ describe('mediaSrc', () => {
 
   it('converts local paths via convertFileSrc', () => {
     expect(mediaSrc('/tmp/cover.png')).toBe('asset://localhost/tmp/cover.png')
+  })
+
+  it('allows only base64 raster image data URIs and rejects svg/html data URIs', () => {
+    const png = 'data:image/png;base64,iVBORw0KGgo='
+    const webp = 'data:image/webp;base64,UklGRh4='
+    expect(mediaSrc(png)).toBe(png)
+    expect(mediaSrc(webp)).toBe(webp)
+    expect(mediaSrc('data:image/svg+xml,<svg onload=alert(1)>')).toBeUndefined()
+    expect(mediaSrc('data:text/html;base64,PHNjcmlwdD4=')).toBeUndefined()
+    expect(mediaSrc('DATA:image/svg+xml;base64,PHN2Zz4=')).toBeUndefined()
   })
 })
 

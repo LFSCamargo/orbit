@@ -66,10 +66,9 @@ export function MacosShell({
   const downloadsOpen = useSteamActivityStore((state) => state.open)
   const setDownloadsOpen = useSteamActivityStore((state) => state.setOpen)
   const toggleDownloads = useSteamActivityStore((state) => state.toggle)
-  const transfers = useDownloadStore((state) => state.tasks)
-  const transferCount = Object.values(transfers).filter(
-    (task) => task.progress?.phase !== 'Ready',
-  ).length
+  const hasActiveTransfers = useDownloadStore((state) =>
+    Object.values(state.tasks).some((task) => task.progress?.phase !== 'Ready'),
+  )
   const { openDrawer, closeDrawer } = useDrawer()
   const downloadsOwned = useRef(false)
   const fullscreen = useUiStore((s) => s.fullscreen)
@@ -245,7 +244,7 @@ export function MacosShell({
             className={toolClass}
           >
             <ArrowDownToLine size={18} />
-            {transferCount > 0 && (
+            {hasActiveTransfers && (
               <span
                 className="steam-activity-dot absolute right-2 top-2 size-2 rounded-full bg-[#7dffb3]"
                 aria-hidden

@@ -4,7 +4,64 @@ import {
   type LibraryFadeChrome,
 } from '../lib/libraryViewportFadeDom'
 
-/** O(1) per frame: mask on the compositor, rAF-batched, no React re-renders. */
+interface FadeTarget {
+  grid: HTMLElement
+  workspace: Element | null
+  fadeKey: string
+}
+
+const targets = new Set<FadeTarget>()
+let sharedFrame = 0
+
+/**
+ * Batched two-phase rAF flush across all mounted grids: phase 1 performs all
+ * DOM geometry reads, phase 2 applies all mask style writes so multiple grids
+ * never interleave reads and writes (no layout thrashing). O(grids) per frame.
+ */
+function flushViewportFades() {
+  sharedFrame = 0
+  if (targets.size === 0) return
+  const vh = window.innerHeight
+  const footer = document.querySelector('.macos-console-footer')
+  const bottomSolid = footer?.getBoundingClientRect().top ?? vh
+  const toolbarRects = new Map<Element, DOMRect | null>()
+
+  const reads: Array<{ target: FadeTarget; chrome: LibraryFadeChrome }> = []
+  for (const target of targets) {
+    let toolbarBox: DOMRect | null = null
+    if (target.workspace) {
+      if (toolbarRects.has(target.workspace)) {
+        toolbarBox = toolbarRects.get(target.workspace) ?? null
+      } else {
+        const toolbar = target.workspace.querySelector('.library-toolbar')
+        toolbarBox = toolbar ? toolbar.getBoundingClientRect() : null
+        toolbarRects.set(target.workspace, toolbarBox)
+      }
+    }
+    const gridBox = target.grid.getBoundingClientRect()
+    reads.push({
+      target,
+      chrome: {
+        topSolid: toolbarBox?.top ?? 0,
+        fadeTop: toolbarBox ? Math.max(toolbarBox.height, 1) : 0,
+        bottomSolid,
+        gridTop: gridBox.top,
+        innerHeight: vh,
+      },
+    })
+  }
+
+  for (const { target, chrome } of reads) {
+    target.fadeKey = syncLibraryFadeStyles(target.grid, chrome, target.fadeKey)
+  }
+}
+
+function scheduleViewportFadeFlush() {
+  if (sharedFrame) return
+  sharedFrame = requestAnimationFrame(flushViewportFades)
+}
+
+/** O(1) per grid per frame: shared rAF batcher, mask on the compositor, no React re-renders. */
 export function useLibraryViewportFade(ref: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const grid = ref.current
@@ -13,52 +70,29 @@ export function useLibraryViewportFade(ref: RefObject<HTMLElement | null>) {
     const scroller = grid.closest('.macos-main')
     const workspace = grid.closest('.library-workspace')
     const footer = document.querySelector('.macos-console-footer')
+    const target: FadeTarget = { grid, workspace, fadeKey: '' }
 
-    let fadeKey = ''
-    let frame = 0
-
-    const readChrome = (): LibraryFadeChrome | null => {
-      const el = ref.current
-      if (!el) return null
-      const toolbar = workspace?.querySelector('.library-toolbar') ?? null
-      const gridBox = el.getBoundingClientRect()
-      const toolbarBox = toolbar?.getBoundingClientRect()
-      return {
-        topSolid: toolbarBox?.top ?? 0,
-        fadeTop: toolbarBox ? Math.max(toolbarBox.height, 1) : 0,
-        bottomSolid: footer?.getBoundingClientRect().top ?? innerHeight,
-        gridTop: gridBox.top,
-        innerHeight,
-      }
-    }
-
-    const paint = () => {
-      frame = 0
-      const el = ref.current
-      const chrome = readChrome()
-      if (!el || !chrome) return
-      fadeKey = syncLibraryFadeStyles(el, chrome, fadeKey)
-    }
-
-    const schedule = () => {
-      if (frame) return
-      frame = requestAnimationFrame(paint)
-    }
-
-    paint()
-    scroller?.addEventListener('scroll', schedule, { passive: true })
-    addEventListener('resize', schedule)
+    targets.add(target)
+    scheduleViewportFadeFlush()
+    scroller?.addEventListener('scroll', scheduleViewportFadeFlush, { passive: true })
+    addEventListener('resize', scheduleViewportFadeFlush)
     const observer =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(scheduleViewportFadeFlush)
     observer?.observe(grid)
     const toolbar = workspace?.querySelector('.library-toolbar')
     if (toolbar) observer?.observe(toolbar)
     if (footer) observer?.observe(footer)
 
     return () => {
-      if (frame) cancelAnimationFrame(frame)
-      scroller?.removeEventListener('scroll', schedule)
-      removeEventListener('resize', schedule)
+      targets.delete(target)
+      if (targets.size === 0 && sharedFrame) {
+        cancelAnimationFrame(sharedFrame)
+        sharedFrame = 0
+      }
+      scroller?.removeEventListener('scroll', scheduleViewportFadeFlush)
+      removeEventListener('resize', scheduleViewportFadeFlush)
       observer?.disconnect()
       grid.style.webkitMaskImage = ''
       grid.style.maskImage = ''
