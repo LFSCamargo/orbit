@@ -23,10 +23,18 @@ const LIKELY_GAME_HINTS: &[&str] = &[
 /// Launchers and stores that match the game hints ("steam", "game") but are
 /// not games. Exact names (any language) or bundle ids, so a game such as
 /// "Steamworld Dig" is still found.
-const LAUNCHER_NAMES: &[&str] = &["steam", "orbit", "gamehub", "riot client", "cliente riot"];
+const LAUNCHER_NAMES: &[&str] = &[
+    "steam",
+    "orbit",
+    "orbit dev",
+    "gamehub",
+    "riot client",
+    "cliente riot",
+];
 const LAUNCHER_BUNDLE_IDS: &[&str] = &[
     "com.valvesoftware.steam",
     "com.orbit.launcher",
+    "com.orbit.launcher.dev",
     "com.riotgames.riotgames.riotclient",
 ];
 
@@ -154,6 +162,7 @@ mod tests {
         for (name, bundle_id) in [
             ("Steam", "com.valvesoftware.steam"),
             ("Orbit", "com.orbit.launcher"),
+            ("Orbit Dev", "com.orbit.launcher.dev"),
             ("GameHub", ""),
             ("Riot Client", "com.riotgames.RiotGames.RiotClient"),
             ("Cliente Riot", "com.riotgames.RiotGames.RiotClient"),

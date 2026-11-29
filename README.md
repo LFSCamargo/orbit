@@ -156,6 +156,7 @@ Package macOS release artifacts (`.dmg`, `.app.tar.gz`, `SHA256SUMS.txt`) into `
 bun run release:macos                     # native arch (Apple Silicon or Intel)
 bun run release:macos -- --arch universal
 bun run release:macos -- --arch aarch64 --skip-tests
+bun run install:macos:dev                 # dev mode build → /Applications/Orbit Dev.app
 ```
 
 Scaffold a version bump, `CHANGELOG.md` entry, and `.github/release-notes/<version>.md`:

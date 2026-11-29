@@ -1,3 +1,4 @@
+pub mod build_flavor;
 pub mod filenames;
 pub mod fs;
 pub mod future;

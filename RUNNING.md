@@ -119,6 +119,16 @@ release/0.1.0/
 
 The release script must run on **macOS** with Xcode CLT, Node.js, Bun, and Rust installed. The `release/` folder is gitignored.
 
+### Dev mode release build
+
+To try a release-speed build without replacing your Orbit:
+
+```bash
+bun run install:macos:dev
+```
+
+It builds with `ORBIT_DEV_MODE=1` and installs `/Applications/Orbit Dev.app` (identifier `com.orbit.launcher.dev`) next to `Orbit.app`. Dev mode wears the DEV MODE app icons (as `tauri:dev` does; Classic with a DEV MODE ribbon by default) and never updates itself. It uses the same library and data in `~/Library/Application Support/Orbit/`, which the script never touches. Quit Orbit Dev before reinstalling; `ORBIT_DEV_INSTALL_DIR` installs somewhere else.
+
 ### Publishing a release
 
 Pushing a release tag publishes the release on CircleCI's macOS runners
@@ -389,6 +399,7 @@ bun run dev:landing          # Landing site (Next.js) on :3000
 bun run build                # Desktop + landing production builds (Nx)
 bun run tauri:build          # Release .app bundle
 bun run release:macos        # Package .app + .dmg to release/<version>/
+bun run install:macos:dev    # Release build in dev mode → /Applications/Orbit Dev.app
 bun run typecheck            # TypeScript
 bun run test:unit            # Vitest unit tests
 bun run test:rust            # Rust unit tests

@@ -91,6 +91,7 @@ Root scripts (run from the repo root):
 | `tauri:dev` | `nx run desktop:tauri:dev` | Full desktop app in development |
 | `tauri:build` | `nx run desktop:tauri:build` | Release `.app` bundle |
 | `release:macos` | `bash scripts/release-macos.sh` | Build + package macOS artifacts to `release/<version>/` |
+| `install:macos:dev` | `bash scripts/install-macos-dev.sh` | Release build in dev mode (DEV MODE icons, no self-updates) installed as `/Applications/Orbit Dev.app` |
 | `monopipeline` | `node scripts/monopipeline.mjs` | Bump version and scaffold CHANGELOG + GitHub release notes |
 | `build` | `nx run-many -t build` | Desktop (typecheck + Vite) and landing (Next.js) builds |
 | `build:desktop` / `build:landing` | `nx run <app>:build` | Build one app |

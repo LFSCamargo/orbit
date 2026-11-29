@@ -69,6 +69,7 @@ bun run test:e2e            # desktop navigation, themes, imports, UI flows
 bun run build               # desktop + landing
 bunx nx run <app>:<target>  # one app, e.g. landing:build
 bun run tauri:build         # release changes
+bun run install:macos:dev   # release build in dev mode → /Applications/Orbit Dev.app
 bun run check:skills        # agent skill copies match .cursor/skills
 bun run security            # gitleaks + OpenGrep/Semgrep + bun audit (cargo audit when installed)
 ```

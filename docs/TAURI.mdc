@@ -41,6 +41,10 @@ Product scope and command contract: [docs/DESIGN_DOC.mdc](DESIGN_DOC.mdc).
 
 Plugins: `tauri-plugin-opener`, `tauri-plugin-dialog` (legacy; file pickers use custom command), `tauri-plugin-updater` (Orbit's own updates, driven from Rust by `commands/app_update.rs`; see RUNNING.md, "Publishing a release").
 
+## Dev builds
+
+`build.rs` sets the `orbit_dev_mode` cfg (`utils/build_flavor.rs`, `DEV_MODE`) for debug builds (`tauri:dev`) and for release builds made with `ORBIT_DEV_MODE=1` (`bun run install:macos:dev`, which installs `/Applications/Orbit Dev.app` with identifier `com.orbit.launcher.dev` next to `Orbit.app`, sharing `~/Library/Application Support/Orbit/`). Dev builds bundle the icons in `tauri.dev.conf.json` (`icons/dev/`, the original icon with a DEV MODE ribbon) and never update themselves (`app_update_check` reports nothing).
+
 ## Module pattern
 
 Each domain is a folder under `modules/` with the same layout — `ports/`, `structs/`, `adapters/`, `use_cases/` (and `helpers/` when needed) — and one adapter per provider or source. Commands stay thin — they call a module, never an adapter directly when a port exists (see **Ports and adapters** below).
@@ -109,6 +113,7 @@ src-tauri/src/
   utils/
     mod.rs
     paths.rs               # database_path, artwork_cache_dir, app support dirs
+    build_flavor.rs        # DEV_MODE: tauri dev and install:macos:dev builds
     fs.rs                  # read_text_capped, remove_inside (bounded reads, contained deletes)
     http.rs                # Clients, read_limited, download_sha256, https_url_on, fetch_bytes
     process.rs             # One bounded /bin/ps listing for every caller

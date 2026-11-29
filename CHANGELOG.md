@@ -20,6 +20,10 @@ bun run monopipeline bump patch
 
 ## [Unreleased]
 
+### Added
+
+- Dev builds wear a DEV MODE version of every icon, starting on Classic with a DEV MODE ribbon: `bun run tauri:dev`, and the new `bun run install:macos:dev`, which builds a release Orbit in dev mode and installs it as `/Applications/Orbit Dev.app` next to Orbit.app. Dev builds never update themselves.
+
 ## [2.6.2] - 2026-11-27
 
 2.6.1, rebuilt so it opens on every Mac
