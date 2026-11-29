@@ -23,6 +23,7 @@ bun run monopipeline bump patch
 ### Added
 
 - An **Xbox** tab in Settings for the Microsoft account and Xbox Cloud Gaming, which used to sit in General.
+- **Cloud settings** under Settings → Xbox, for smoother cloud games: a **diagnostics overlay** (frame rate, bitrate, dropped frames, freezes, jitter, packet loss, round trip), **Prioritize the stream** (macOS treats Orbit as latency-critical while a stream plays, on by default), **Keep the display awake**, **Smoothing** (Low latency, Balanced +40 ms or Smooth +80 ms of buffering), **Controller rumble** and **Picture** (Fit or Fill).
 - **App icon** in Settings → General: Classic (the original Orbit icon) or one of ten new icons (Obsidian, Prism, Pixel, Glass, Hazard, Synthwave, Boulevard, Crimson, Relic, Overworld). The choice shows in the Dock and Finder right away, stays after Orbit quits, and comes back after an update. The Home menu and playing screen show it too.
 - Dev builds wear a DEV MODE version of every icon, starting on Classic with a DEV MODE ribbon: `bun run tauri:dev`, and the new `bun run install:macos:dev`, which builds a release Orbit in dev mode and installs it as `/Applications/Orbit Dev.app` next to Orbit.app. Dev builds never update themselves.
 

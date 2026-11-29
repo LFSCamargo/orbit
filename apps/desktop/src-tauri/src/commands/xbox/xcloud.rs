@@ -8,6 +8,7 @@ use crate::modules::auth::structs::ports::AccountStatus;
 use crate::modules::auth::structs::ports::AuthContext;
 use crate::modules::launching::adapters::xbox as xcloud_launch;
 use crate::modules::library::adapters::xbox::library as xcloud_library;
+use crate::modules::settings::use_cases::xbox::{self as xbox_settings, CloudStreamSettings};
 use crate::utils::paths::app_data_dir;
 use crate::AppState;
 use tauri::State;
@@ -88,6 +89,7 @@ pub async fn xcloud_stream_keepalive() -> Result<bool, String> {
 #[tauri::command]
 pub async fn xcloud_stream_stop() -> Result<(), String> {
     crate::modules::launching::use_cases::game_activity::set_cloud_streaming(false);
+    crate::platform::macos::set_stream_activity(false, false, false);
     blocking(|| {
         xcloud()?.stop();
         Ok(())
@@ -96,10 +98,31 @@ pub async fn xcloud_stream_stop() -> Result<(), String> {
 }
 
 /// The player shows the stream (true) or it is paused behind Orbit's menu or
-/// ended (false). While it plays, Orbit's background loops stand down.
+/// ended (false). While it plays, Orbit's background loops stand down and
+/// macOS is asked for the activity Cloud settings choose.
 #[tauri::command]
-pub fn xcloud_stream_playing(playing: bool) {
+pub fn xcloud_stream_playing(state: State<'_, AppState>, playing: bool) {
     crate::modules::launching::use_cases::game_activity::set_cloud_streaming(playing);
+    let settings = xbox_settings::cloud_stream_settings(&*state.repo);
+    crate::platform::macos::set_stream_activity(
+        playing,
+        settings.prioritize_stream,
+        settings.keep_display_awake,
+    );
+}
+
+/// Settings → Xbox → Cloud settings.
+#[tauri::command]
+pub fn xcloud_stream_settings(state: State<'_, AppState>) -> CloudStreamSettings {
+    xbox_settings::cloud_stream_settings(&*state.repo)
+}
+
+#[tauri::command]
+pub fn set_xcloud_stream_settings(
+    state: State<'_, AppState>,
+    settings: CloudStreamSettings,
+) -> Result<CloudStreamSettings, String> {
+    xbox_settings::save_cloud_stream_settings(&*state.repo, settings)
 }
 
 #[tauri::command]

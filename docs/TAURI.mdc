@@ -105,14 +105,15 @@ src-tauri/src/
                            #   use_cases: queue, locations, roots, disk, network
     compression/           # Codec, CodecWorker; adapters afsc (APFS); use_cases job, tree, targets
     settings/              # SettingsStore + Setting<T>; adapters sqlite, memory (tests)
-                           #   use_cases: general, appearance (app icon), library, steam, xbox, compatibility, compression, storage
+                           #   use_cases: general, appearance (app icon), library, steam, xbox (market, cloud stream settings), compatibility, compression, storage
     launching/             # WineHost, SessionHooks, LaunchReporter; adapters steam/, xbox (+ hooks registry)
                            #   use_cases: launcher, session, hooks, first_launch, fixes, patches, shader_cache, …
     streaming/             # StreamProvider; adapters xcloud/ (auth, http, session)
     clients/               # GameClient (release idle clients); adapters steam/ (mac/, windows/, native/, common/)
                            #   use_cases: release
   themes/                  # Theme files, catalog, previews, artwork, hero lighting, glass, app_icons (icon packs)
-  platform/macos/          # Controllers, windows, focus, App Nap, app_icon (Dock + bundle icon)
+  platform/macos/          # Controllers, windows, focus, App Nap, app_icon (Dock + bundle icon),
+                           #   stream_activity (macOS activity while a cloud stream plays)
   utils/
     mod.rs
     paths.rs               # database_path, artwork_cache_dir, app support dirs

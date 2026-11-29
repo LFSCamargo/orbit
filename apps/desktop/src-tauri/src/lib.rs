@@ -146,6 +146,8 @@ pub fn run() {
             commands::xbox::xcloud::xcloud_stream_keepalive,
             commands::xbox::xcloud::xcloud_stream_stop,
             commands::xbox::xcloud::xcloud_stream_playing,
+            commands::xbox::xcloud::xcloud_stream_settings,
+            commands::xbox::xcloud::set_xcloud_stream_settings,
             commands::xbox::xcloud::list_xcloud_catalog,
             commands::xbox::xcloud::launch_xcloud_game,
             commands::xbox::xcloud::launch_xcloud_library_game,

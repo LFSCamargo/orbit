@@ -161,6 +161,7 @@ All frontend I/O goes through `src/lib/tauri.ts` → `invoke()`. In browser dev 
 | `show_orbit_window` | — | `void` | After session ends |
 | `open_xbox_cloud` | — | `void` | Opens or focuses the Xbox Cloud Gaming window (xbox.com/play, no IPC, navigation allowlist). Gated by `XBOX_CLOUD_ENABLED`. |
 | `xbox_device_start` / `xbox_device_poll` / `xbox_device_cancel` | — | start / poll | Microsoft device-code sign-in; see `docs/XBOX_CLOUD.md`. |
+| `xcloud_stream_settings` / `set_xcloud_stream_settings` | — / `settings: CloudStreamSettings` | `CloudStreamSettings` | Settings → Xbox → Cloud settings (overlay, stream priority, display sleep, smoothing, rumble, picture); see `docs/XBOX_CLOUD.md`. |
 | `xbox_account_status` / `xbox_sign_out` | — | `XboxAccount \| null` / `void` | Linked account from disk; sign out deletes it. |
 | `list_accounts` | — | `AccountStatus[]` (`provider`, `label`, `signedIn`, `accountName`) | Every account provider (Steam, Xbox) through the auth port, for Settings. Never returns tokens. |
 | `list_xcloud_catalog` | `refresh?` | `XcloudCatalog` | Cached cloud catalog (24 h) with library links. Never adds games. |

@@ -34,6 +34,9 @@ vi.mock('@/modules/settings/components/SteamDownloadLocations', () => ({
 vi.mock('@/modules/settings/components/SteamLibraryFolders', () => ({
   SteamLibraryFolders: () => <div>Steam library folders</div>,
 }))
+vi.mock('@/modules/settings/components/XboxCloudStreamSettings', () => ({
+  XboxCloudStreamSettings: () => <div>Cloud stream settings view</div>,
+}))
 vi.mock('@/modules/settings/components/XboxCloudSettings', () => ({
   XboxCloudSettings: () => <div>Xbox settings view</div>,
 }))
@@ -93,6 +96,8 @@ describe('SettingsPage tabs', () => {
     expect(xbox).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('heading', { name: 'Xbox' })).toBeInTheDocument()
     expect(screen.getByText('Xbox settings view')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Cloud settings' })).toBeInTheDocument()
+    expect(screen.getByText('Cloud stream settings view')).toBeInTheDocument()
     expect(screen.queryByText('API settings view')).not.toBeInTheDocument()
     expect(useUiStore.getState().settingsTab).toBe('xbox')
   })

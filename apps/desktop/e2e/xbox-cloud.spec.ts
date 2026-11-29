@@ -57,3 +57,34 @@ test('Xbox sign-in shows a code for microsoft.com/link', async ({ page }) => {
   await expect(page.getByLabel('Sign-in code')).toHaveText('ORBIT123')
   await expect(page.getByText(/Signed in as Orbit Player/)).toBeVisible()
 })
+
+test('Settings → Xbox → Cloud settings saves streaming options', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('[data-focus-id="macos-nav-settings"]').click()
+  await page.locator('[data-focus-id="settings-tab-xbox"]').click()
+  const panel = page.getByTestId('settings-cloud-stream-view')
+  await expect(panel.getByRole('heading', { name: 'Cloud settings' })).toBeVisible()
+
+  const overlay = panel.getByRole('switch', { name: 'Diagnostics overlay' })
+  await expect(overlay).toHaveAttribute('aria-checked', 'false')
+  await overlay.click()
+  await expect(overlay).toHaveAttribute('aria-checked', 'true')
+  await expect(
+    panel.getByRole('switch', { name: 'Prioritize the stream' }),
+  ).toHaveAttribute('aria-checked', 'true')
+
+  const smoothing = panel.getByRole('combobox', { name: 'Smoothing' })
+  await smoothing.selectOption('balanced')
+  await expect(smoothing).toHaveValue('balanced')
+  await panel.getByRole('combobox', { name: 'Picture' }).selectOption('fill')
+
+  // Saved: leaving Settings and coming back keeps the choices.
+  await page.locator('[data-focus-id="macos-nav-library"]').click()
+  await page.locator('[data-focus-id="macos-nav-settings"]').click()
+  await page.locator('[data-focus-id="settings-tab-xbox"]').click()
+  await expect(
+    panel.getByRole('switch', { name: 'Diagnostics overlay' }),
+  ).toHaveAttribute('aria-checked', 'true')
+  await expect(panel.getByRole('combobox', { name: 'Smoothing' })).toHaveValue('balanced')
+  await expect(panel.getByRole('combobox', { name: 'Picture' })).toHaveValue('fill')
+})

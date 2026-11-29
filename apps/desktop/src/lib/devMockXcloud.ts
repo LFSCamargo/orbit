@@ -1,6 +1,12 @@
 import type { Game } from '@/types/game'
 import type { LibraryEntry } from '@/types/library'
-import type { XboxAccount, XcloudCatalog, XcloudCatalogItem } from '@/types/xcloud'
+import {
+  DEFAULT_CLOUD_STREAM_SETTINGS,
+  type CloudStreamSettings,
+  type XboxAccount,
+  type XcloudCatalog,
+  type XcloudCatalogItem,
+} from '@/types/xcloud'
 
 /** Browser-only stand-in for the Xbox commands: a short catalog, a device
  * code approved on the second poll, and launches that add library games. */
@@ -23,6 +29,7 @@ const CATALOG: XcloudCatalogItem[] = [
 
 let account: XboxAccount | null = null
 let polls = 0
+let cloudStreamSettings: CloudStreamSettings = { ...DEFAULT_CLOUD_STREAM_SETTINGS }
 
 export function isXcloudCommand(cmd: string) {
   return (
@@ -54,6 +61,11 @@ export function mockXcloud(
       return { done: true, account }
     case 'xbox_device_cancel':
       return undefined
+    case 'xcloud_stream_settings':
+      return cloudStreamSettings
+    case 'set_xcloud_stream_settings':
+      cloudStreamSettings = { ...(args?.settings as CloudStreamSettings) }
+      return cloudStreamSettings
     case 'xbox_account_status':
       return account
     case 'xbox_sign_out':

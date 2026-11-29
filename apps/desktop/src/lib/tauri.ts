@@ -742,6 +742,19 @@ export function xcloudStreamPlaying(playing: boolean) {
 }
 
 /** Whether the linked account can stream in Orbit's player, and from where. */
+/** Settings → Xbox → Cloud settings. */
+export function getCloudStreamSettings() {
+  return run<import('@/types/xcloud').CloudStreamSettings>('xcloud_stream_settings')
+}
+
+export function setCloudStreamSettings(
+  settings: import('@/types/xcloud').CloudStreamSettings,
+) {
+  return run<import('@/types/xcloud').CloudStreamSettings>('set_xcloud_stream_settings', {
+    settings,
+  })
+}
+
 export function xcloudStreamStatus() {
   return run<import('@/types/xcloud').XcloudStreamStatus>('xcloud_stream_status')
 }

@@ -5,16 +5,47 @@ import { useUiStore } from '@/stores/ui.store'
 import { XcloudPlayer } from '../XcloudPlayer'
 import { runStream } from '../runStream'
 import { NEUTRAL_FRAME, type GamepadFrame } from '../inputPacket'
+import { DEFAULT_CLOUD_STREAM_SETTINGS, type CloudStreamSettings } from '@/types/xcloud'
 
 const peerEvents: { onFrame?: (frame: GamepadFrame) => void } = {}
+const peer = vi.hoisted(() => ({
+  close: () => undefined,
+  setPaused: (_paused: boolean) => undefined,
+  setRumble: (_on: boolean) => undefined,
+  setSmoothing: (_mode: string) => undefined,
+  stats: () =>
+    Promise.resolve(
+      new Map([
+        [
+          'v',
+          {
+            id: 'v',
+            type: 'inbound-rtp',
+            kind: 'video',
+            framesPerSecond: 59.8,
+            frameWidth: 1920,
+            frameHeight: 1080,
+          },
+        ],
+      ]),
+    ),
+}))
 vi.mock('../xcloudPeer', () => ({
   createXcloudPeer: (
     _video: unknown,
     events: { onFrame?: (frame: GamepadFrame) => void },
   ) => {
     peerEvents.onFrame = events.onFrame
-    return { close: vi.fn(), setPaused: vi.fn() }
+    return peer
   },
+}))
+const cloud = vi.hoisted(() => ({ settings: null as CloudStreamSettings | null }))
+vi.mock('@/modules/xcloud/hooks/useCloudStreamSettings', () => ({
+  useCloudStreamSettings: () => ({
+    settings: cloud.settings,
+    loading: false,
+    save: vi.fn(),
+  }),
 }))
 vi.mock('../runStream', () => ({ runStream: vi.fn() }))
 vi.mock('@/hooks/useFullscreen', () => ({ requestFullscreen: vi.fn() }))
@@ -27,6 +58,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  cloud.settings = null
+  vi.restoreAllMocks()
   useXcloudPlayerStore.setState({ stream: null, paused: false })
   useUiStore.setState({ homeMenuOpen: false })
 })
@@ -98,4 +131,49 @@ it('opens the menu from the controller guide button the game never sees', async 
   // Holding it does not toggle the menu again.
   act(() => peerEvents.onFrame?.({ ...NEUTRAL_FRAME, nexus: true }))
   expect(useUiStore.getState().homeMenuOpen).toBe(true)
+})
+
+function playing() {
+  vi.mocked(runStream).mockImplementation(async ({ onStatus }) => {
+    onStatus('playing')
+    return () => undefined
+  })
+}
+
+it('shows the diagnostics overlay while playing when Cloud settings turn it on', async () => {
+  cloud.settings = { ...DEFAULT_CLOUD_STREAM_SETTINGS, showDiagnostics: true }
+  playing()
+  render(<XcloudPlayer />)
+  const overlay = await screen.findByLabelText('Stream diagnostics')
+  expect(await screen.findByText('59.8 fps')).toBeTruthy()
+  expect(overlay).toHaveTextContent('1920×1080')
+  act(() => useXcloudPlayerStore.getState().pause())
+  expect(screen.queryByLabelText('Stream diagnostics')).toBeNull()
+})
+
+it('leaves the overlay off by default', async () => {
+  cloud.settings = DEFAULT_CLOUD_STREAM_SETTINGS
+  playing()
+  render(<XcloudPlayer />)
+  await act(async () => undefined)
+  expect(screen.queryByLabelText('Stream diagnostics')).toBeNull()
+})
+
+it('applies rumble, smoothing and picture fit to the running stream', async () => {
+  const rumble = vi.spyOn(peer, 'setRumble')
+  const smoothing = vi.spyOn(peer, 'setSmoothing')
+  cloud.settings = {
+    ...DEFAULT_CLOUD_STREAM_SETTINGS,
+    rumble: false,
+    smoothing: 'smooth',
+    videoFit: 'fill',
+  }
+  playing()
+  render(<XcloudPlayer />)
+  await act(async () => undefined)
+  expect(rumble).toHaveBeenCalledWith(false)
+  expect(smoothing).toHaveBeenCalledWith('smooth')
+  expect(screen.getByLabelText('Dead Space stream', { selector: 'video' })).toHaveClass(
+    'object-cover',
+  )
 })

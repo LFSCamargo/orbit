@@ -28,6 +28,9 @@ function fakePeer(): XcloudPeer {
       .mockResolvedValue([{ candidate: 'a=candidate:1', sdpMid: '0', sdpMLineIndex: 0 }]),
     addRemoteCandidates: vi.fn().mockResolvedValue(undefined),
     setPaused: vi.fn(),
+    setRumble: vi.fn(),
+    setSmoothing: vi.fn(),
+    stats: vi.fn(),
     close: vi.fn(),
   }
 }
