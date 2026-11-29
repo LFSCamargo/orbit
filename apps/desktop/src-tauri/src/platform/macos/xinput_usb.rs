@@ -325,7 +325,7 @@ struct GameFeed {
 
 impl GameFeed {
     fn new() -> Self {
-        let path = crate::runtimes::controllers::pad_bridge_path();
+        let path = crate::modules::compatibility::adapters::wine::controllers::pad_bridge_path();
         let bridge = Bridge::open(&path)
             .map_err(|err| eprintln!("[orbit] pad bridge {} unavailable: {err}", path.display()))
             .ok();
@@ -422,7 +422,7 @@ fn run(app: &AppHandle, context: &rusb::Context) {
     loop {
         // A local game, not a cloud stream: Orbit's own player reads the pad
         // through the menus' path (`native-gamepad`).
-        let playing = crate::launching::game_activity::local_session();
+        let playing = crate::modules::launching::use_cases::game_activity::local_session();
         let lending = lent();
         let keep_awake = stay_awake(playing, lending);
         if keep_awake != awake.is_some() {

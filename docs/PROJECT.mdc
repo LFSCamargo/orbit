@@ -38,10 +38,8 @@ orbit/
         src/
           commands/        # Tauri invoke handlers
           database/        # SQLite migrations + repository
-          importers/       # Platform importers
-          launching/       # Launch + process monitor + sessions
           models/          # Shared Rust structs
-          services/        # Library sync, artwork
+          modules/         # Feature modules (auth, library, metadata, compatibility, storage, settings, …), each with ports + adapters
           utils/           # Paths, filenames, size
         icons/             # App icons
         Cargo.toml
@@ -236,5 +234,5 @@ The desktop native directory also contains `helpers/steam-browser/`: source, uni
 fixtures, and the deterministic MinGW-w64 build script for Orbit's Windows Steam
 CEF compatibility launcher. Its prebuilt PE is embedded from
 `assets/steam-browser-helper.exe`; end-user machines do not need a cross compiler.
-`services/steam_browser.rs` installs it while preserving Valve's helper, and
-`services/steam_login_process.rs` scopes modal placement to that installed browser.
+`modules/clients/adapters/steam/windows/browser.rs` installs it while preserving Valve's helper, and
+`modules/auth/adapters/steam/login_process.rs` scopes modal placement to that installed browser.

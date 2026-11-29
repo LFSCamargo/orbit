@@ -94,7 +94,7 @@ fn start_gilrs_background_listener() {
             let dt_ms = now.duration_since(last_poll).as_secs_f32() * 1000.0;
             last_poll = now;
             // The game owns the sticks; Orbit only listens for Home meanwhile.
-            if !crate::launching::game_activity::running() {
+            if !crate::modules::launching::use_cases::game_activity::running() {
                 dispatch_stick_scroll(&gilrs, dt_ms.min(32.0));
                 send_pads(&gilrs, &mut sent);
             } else if !sent.is_empty() {
@@ -102,7 +102,9 @@ fn start_gilrs_background_listener() {
                 sent.clear();
             }
 
-            thread::sleep(crate::launching::game_activity::controller_poll_interval());
+            thread::sleep(
+                crate::modules::launching::use_cases::game_activity::controller_poll_interval(),
+            );
         }
     });
 }

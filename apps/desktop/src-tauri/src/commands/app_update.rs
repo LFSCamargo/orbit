@@ -3,7 +3,7 @@
 //! the plugin checks the signature against the public key in
 //! `tauri.conf.json` before anything is installed. Nothing installs on its
 //! own: the launch dialog asks, and installing restarts Orbit.
-use crate::runtimes::manager::SetupProgress;
+use crate::modules::compatibility::adapters::wine::manager::SetupProgress;
 use crate::AppState;
 use serde::Serialize;
 use tauri::{ipc::Channel, AppHandle, Manager};

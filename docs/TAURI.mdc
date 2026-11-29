@@ -18,7 +18,7 @@ Product scope and command contract: [docs/DESIGN_DOC.mdc](DESIGN_DOC.mdc).
 - **Importers:** Discover and import from Steam, Astris, macOS apps, and manual paths.
 - **Launching:** Resolve `LaunchConfiguration`, spawn process, monitor exit, record playtime.
 - **Sessions:** Track active game PID; block delete/clear while running.
-- **Themes:** List, save, and delete custom JSON themes in Application Support (`services/theme_files.rs`).
+- **Themes:** List, save, and delete custom JSON themes in Application Support (`themes/files.rs`).
 - **Artwork:** Read local image files, fetch URLs, optional RAWG search, SteamGridDB enrichment cache.
 - **Window:** Fullscreen toggle, hide/show Orbit during gameplay.
 
@@ -43,7 +43,7 @@ Plugins: `tauri-plugin-opener`, `tauri-plugin-dialog` (legacy; file pickers use 
 
 ## Module pattern
 
-Each domain gets its own folder. Commands stay thin — delegate to services, importers, or repository.
+Each domain is a folder under `modules/` with the same layout — `ports/`, `structs/`, `adapters/`, `use_cases/` (and `helpers/` when needed) — and one adapter per provider or source. Commands stay thin — they call a module, never an adapter directly when a port exists (see **Ports and adapters** below).
 
 ```
 src-tauri/src/
@@ -57,7 +57,14 @@ src-tauri/src/
     window.rs              # Fullscreen + hide/show
     importers.rs           # detect + scan commands (+ auto-enrich hook)
     themes.rs              # list / save / delete custom themes (thin; delegates to theme_files)
-    steam.rs               # Open Steam library or native install dialog
+    steam/                 # Steam command groups
+      library.rs           # Open Steam library or native install dialog
+      windows.rs           # Steam for Windows sign-in, library, downloads, Play
+      downloads.rs         # Download queue, repair, install locations
+      uninstall.rs         # uninstall_steam_game
+    xbox/
+      xcloud.rs            # Xbox sign-in, xCloud catalog, stream session
+      cloud.rs             # open_xbox_cloud
     theme_previews.rs      # Streaming native GPU thumbnail preparation
     glass.rs               # Cached native material texture
     hero.rs                # Selected artwork lighting
@@ -71,77 +78,40 @@ src-tauri/src/
     gamehub_removal.rs     # Drop retired shortcut rows; snapshot first
     repository.rs          # Library SQLite access
     metadata_cache.rs      # Separate metadata enrichment cache DB
-  importers/
-    mod.rs
-    steam.rs
-    astris.rs
-    native_apps.rs
-    manual.rs
-  launching/
-    mod.rs
-    app_launch.rs          # Shared open-app + 3s delay helpers
-    context.rs             # Launch-time screen context from Orbit window
-    first_launch.rs        # Container → compatibility → Steam files → cloud → start
-    game_activity.rs       # A game or cloud stream is playing: controller poll 100 ms (Home only), network-stats paused
-    launcher.rs            # Resolve LaunchConfiguration → Command
-    process_monitor.rs     # Watch child process exit (kill(pid, 0) syscall, no spawned `kill`)
-    session.rs             # SessionManager — active session state
-  models/
-    mod.rs
-    game.rs                # Game, LaunchConfiguration, requests
-    session.rs             # GameSession
-    theme.rs               # ThemeDefinition, ThemeBranding
-  services/
-    mod.rs
-    library_sync.rs        # Upsert imported games (stable_key dedup)
-    metadata_enrichment.rs # TheGamesDB + SteamGridDB orchestrator
-    metadata_merge.rs      # Placeholder description (importer stubs) + artwork slot merge
-    thegamesdb.rs          # TheGamesDB API client
-    steamgrid.rs           # SteamGridDB API client
-    artwork.rs             # Disk artwork-cache helpers
-    http.rs                # Shared reqwest client + fetch_bytes
-    public_artwork.rs      # RAWG / Wikimedia search + URL fetch encode
-    artwork_search.rs      # Multi-provider artwork search for the picker grid / random (`logo` slot: SteamGridDB + Steam Store only)
-    steam_store_artwork.rs # Steam Store images for a known app ID
-    import_artwork.rs      # Guarantee every slot has art after import (generated fallback)
-    theme_image_optimization.rs # Bounded custom image preparation
-    theme_previews.rs      # Validated bundle inputs and disk thumbnail cache
-    glass_material.rs      # One-time bounded grain rendering
-    hero_lighting.rs       # Scoped local artwork sampling
-    steam_library.rs       # Steam install handoff and platform check
-    steam_local_catalog.rs # Verified local Steam roots (packageinfo.vdf + appinfo.vdf + localconfig.vdf)
-    steam_background_sync.rs # Headless cancellable Steam CM sync in runtimes/containers/steam-sync
-    steam_catalog.rs       # Owned-game titles, store copy, requirements, ProtonDB tier
-    steam_windows.rs       # Windows Steam prefix, snapshot, download, play; install waits for steam.exe and emits steam:setup progress
-    download_queue.rs      # FIFO Steam download queue: one worker, pause/resume, waits offline, saved in settings
-    game_patches.rs        # Title-specific launch patches (God of War Ragnarök: Rosetta AVX, outdated CPU-bypass exe restored)
-    game_fixes.rs          # Known-game fixes before launch; RE Engine DirectX 11 stability (TargetPlatform, Capability, UseVendorExtention=Disable) and crash fallback
-    install_locations.rs   # This Mac or picked folders ("Orbit Games" Steam libraries), per-game choice
-    network_monitor.rs     # Interface byte counters once a second, Steam reachability probe, network-stats event
-    uninstall.rs           # Deletes Orbit-downloaded game folders inside allow-listed roots only
-    storage.rs             # Disk usage of Orbit's data folder by game / tool / runtime / other
-    install_roots.rs       # Real game folder behind each installation and its measured size
-    steam_native/          # Container install paths, depot plan, cloud, agent presence
-    steam_client.rs        # Settings phase labels from signed-in state; no keep-alive
-    steam_play.rs          # Per-game container seed + game EXE with SteamAppId
-    steam_helper_priority.rs # Container's steamwebhelper at background priority while its game plays
-    steam_library_paths.rs # Additional Steam library folders
-    steam_client_library.rs # Wine Steam libraryfolders.vdf + extra-library links
-    library.rs             # Canonical LibraryEntry merge
-    steam_login.rs         # Opens Valve's Steam window, then stops Wine after the account is saved
-    steam_qr.rs            # Legacy in-app QR catalog fetch (not the sign-in UI)
-    steam_credentials.rs   # Legacy RSA account sign-in (not the sign-in UI)
-    steam_content.rs       # Steam depot / DLC inventory helpers
-    switch_library.rs      # Switch ROM library grouping
-    game_content.rs        # Home content inventory aggregation
-    theme_files.rs         # Theme JSON sanitization + custom theme file I/O
-    theme_catalog.rs       # Worker catalog, cached custom display artwork and previews
+  models/                  # Shared structs and the Tauri contract types
+  modules/                 # Feature modules; each has the same ports-and-adapters layout:
+                           #   mod.rs          what the module does and where each part lives
+                           #   ports/          one trait per file (the module's ports)
+                           #   structs/        ports.rs: data the ports exchange; adapters.rs: adapter declarations
+                           #   adapters/       impl blocks, one folder or file per adapter; mod.rs is the registry
+                           #   use_cases/      what the app does with the ports (called by commands)
+                           #   helpers/        shared internals of the module (only when needed)
+    auth/                  # Accounts — AuthProvider; adapters steam/, xbox/; use_cases accounts (list, sign out)
+    library/               # Library — Provider, GameImporter; adapters steam/, astris/, xbox/, native/, manual/
+                           #   use_cases: listing/, search, filtering, pagination, sync, content, launch_rules
+    metadata/              # Metadata & artwork — ArtworkSource; adapters steamgriddb, thegamesdb, rawg, steam_store
+                           #   use_cases: artwork_search, artwork_fallback, enrichment; helpers: artwork_cache, merge
+    compatibility/         # GraphicsLayer, Emulator, RuntimeProcess; adapters dxvk, dxmt, gptk/, wine_builtin,
+                           #   astris, wine/ (Orbit Wine, detection, prefixes, containers/, processes, settings)
+                           #   use_cases: graphics, emulators, components/; helpers: dll_links
+    storage/               # Networking & storage — GameInstaller; adapters steam/ (download, repair, uninstall, upkeep, …)
+                           #   use_cases: queue, locations, roots, disk, network
+    compression/           # Codec, CodecWorker; adapters afsc (APFS); use_cases job, tree, targets
+    settings/              # SettingsStore + Setting<T>; adapters sqlite, memory (tests)
+                           #   use_cases: general, library, steam, xbox, compatibility, compression, storage
+    launching/             # WineHost, SessionHooks, LaunchReporter; adapters steam/, xbox (+ hooks registry)
+                           #   use_cases: launcher, session, hooks, first_launch, fixes, patches, shader_cache, …
+    streaming/             # StreamProvider; adapters xcloud/ (auth, http, session)
+    clients/               # GameClient (release idle clients); adapters steam/ (mac/, windows/, native/, common/)
+                           #   use_cases: release
+  themes/                  # Theme files, catalog, previews, artwork, hero lighting, glass
+  platform/macos/          # Controllers, windows, focus, App Nap
   utils/
     mod.rs
     paths.rs               # database_path, artwork_cache_dir, app support dirs
-    steam_app_id.rs        # Parse Steam app IDs from launch config / deep links
-    steam_paths.rs         # Shared Steam root detection
-    switch_scan.rs         # Bounded Switch ROM walk + parse
+    fs.rs                  # read_text_capped, remove_inside (bounded reads, contained deletes)
+    http.rs                # Clients, read_limited, download_sha256, https_url_on, fetch_bytes
+    process.rs             # One bounded /bin/ps listing for every caller
     filenames.rs           # Parse title from ROM/exe names
     size.rs                # Directory size calculation
 ```
@@ -150,8 +120,13 @@ src-tauri/src/
 | ----- | ---------------- |
 | `commands/*.rs` | `#[tauri::command]` handlers; parse args, call repo/service, map errors |
 | `database/repository.rs` | SQL only — no process launch |
-| `importers/*.rs` | One platform per file; returns `Vec<Game>` candidates |
-| `launching/*.rs` | Process lifecycle only |
+| `modules/<domain>/ports/*.rs` | One trait per file; never names a provider |
+| `modules/<domain>/structs/ports.rs` | Data the ports exchange; no logic beyond small accessors |
+| `modules/<domain>/structs/adapters.rs` | Adapter declarations (structs and their fields) only |
+| `modules/<domain>/adapters/<adapter>` | One provider or source: its `impl` blocks and private internals |
+| `modules/<domain>/adapters/mod.rs` | The registry: the only place a domain lists its adapters |
+| `modules/<domain>/use_cases/*.rs` | Calls ports through the registry; what commands call |
+| `modules/library/adapters/mod.rs` | The only `match` on `GameProvider` outside models and adapters |
 | `lib.rs` | Wiring + `AppState` — no business logic |
 
 ```rust
@@ -189,7 +164,7 @@ Migrations in `database/migrations.rs` — applied sequentially via `schema_migr
 data rewrites run from `repository` open: they snapshot the live SQLite file
 first, then drop leftover shortcut-provider rows and clear engine paths that
 pointed into a retired third-party Wine folder. Steam rows and their play
-history stay. `runtimes/retired_components.rs` then removes Orbit's own
+history stay. `modules/compatibility/adapters/wine/retired_components.rs` then removes Orbit's own
 component pointer entries to that folder and clears active selections that
 used them, without touching files outside Orbit's component store.
 
@@ -217,7 +192,48 @@ used them, without touching files outside Orbit's component store.
 
 The owned Steam catalog from `GetOwnedGames` also carries `playtime_forever` and last played onto Home, Library, and Details. Overlay keeps the larger of Steam minutes and Orbit sessions. Additional Steam library folders contribute installed AppIDs even when they are not in the owned snapshot, so store copy can replace leftover importer stubs.
 
-Each importer implements `GameImporter` trait: `detect()`, `discover_games()`.
+Each importer implements `modules::library::ports::source::GameImporter`: `detect()`, `discover_games()`. `detect_importers` lists every provider whose `Provider::detector()` returns one.
+
+## Ports and adapters
+
+Every module under `modules/` has the same layout: `ports/` holds one trait per file,
+`structs/ports.rs` the data those traits exchange, `structs/adapters.rs` the adapter declarations,
+`adapters/` each adapter's `impl` blocks (one folder or file per adapter) with the registry in
+`adapters/mod.rs`, and `use_cases/` the code commands call. Core code calls a port through the
+registry; adding a provider or source means one declaration, one adapter folder and one registry entry.
+
+| Module | Port | Adapters | Called from |
+| --- | --- | --- | --- |
+| `auth` | `AuthProvider` (`status`, `sign_out`) → `AccountStatus` | Steam, Xbox | `use_cases::accounts` ← `list_accounts`, `disconnect_steam_windows`, `xbox_sign_out` |
+| `library` | `Provider` (process tracking, screen watchers, play runtime, Wine host, metadata hints, content) and `GameImporter` | Steam, Astris, Native, Manual, Xbox | launching, metadata, Home content, `detect_importers`, `use_cases::launch_rules` |
+| `metadata` | `ArtworkSource` (`answers`, `search`) over `ArtworkQuery` | SteamGridDB, TheGamesDB, RAWG (+ Wikimedia), Steam Store | `search_game_artwork` (all sources run concurrently) |
+| `compatibility` | `GraphicsLayer` (`serves`, `apply`) | DXVK, DXMT, GPTK D3DMetal, Wine builtin | per-game container setup (`use_cases::graphics`) |
+| `compatibility` | `Emulator` (`opens`, `app_path`, `process_name`) | Astris | `launcher`, screen placement (`use_cases::emulators`) |
+| `compatibility` | `RuntimeProcess` | Wine (`WineProcess`) | `SessionManager` |
+| `storage` | `GameInstaller` (`download`, `update`, `uninstall`) | Steam | `enqueue_steam_download`, `repair_steam_game`, `uninstall_steam_game` |
+| `compression` | `Codec` (`supported`, `is_scratch`, `worker` → `CodecWorker`: `compress` / `decompress`) | APFS (`afsc`) | compression job, download queue upkeep |
+| `settings` | `SettingsStore` + typed `Setting<T>` keys per section | SQLite (`GameRepository`), memory (tests) | every module that persists a setting |
+| `launching` | `WineHost`, `SessionHooks`, `LaunchReporter` | Steam for Windows host, Steam hooks, launch steps | `SessionManager` (`use_cases::hooks`) |
+| `streaming` | `StreamProvider` (`start`, `state`, `answer`, `exchange_ice`, `keepalive`, `stop`) | Xbox Cloud Gaming (`Xcloud`) | `xcloud_stream_*` |
+| `clients` | `GameClient` (`release_idle`) | Steam for Mac, Steam for Windows | `use_cases::release` ← startup, app exit, storage and runtime commands, download queue |
+
+Epic (an `AuthProvider`, a `Provider` and a `GameClient`), more streaming services, emulator
+settings and theme settings have no backend code yet; each plugs in as a new adapter or settings
+section the same way.
+
+To add a game provider:
+
+1. Add a `GameProvider` variant (`models/game.rs`, with `as_str` / `parse`).
+2. Declare `<Name>Provider` (and `<Name>Importer` when it imports) in
+   `modules/library/structs/adapters.rs`, and add `modules/library/adapters/<name>/` with the
+   `Provider` impl (override only what differs from the defaults) and the `GameImporter` impl.
+3. Add one arm to `modules::library::adapters::adapter` and an entry in `all()` (the registry
+   test fails until both exist). Add an `AuthProvider`, `GameInstaller`, `ArtworkSource`,
+   `StreamProvider` or `GameClient` adapter the same way, only if the provider needs it.
+4. Commands for the provider go in `commands/<name>/`; register them in `lib.rs`.
+
+Shared helpers live in `utils/` (`fs`, `http`, `process`, `future`), a module's `helpers/`, and
+`modules/clients/adapters/steam/common/`; do not copy them into an adapter.
 
 ## Launch flow
 
@@ -254,7 +270,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 Unit tests cover filename parsing, path utilities, and importer edge cases.
-Add regression tests for any bug fix in `utils/` or `importers/`.
+Add regression tests for any bug fix in `utils/` or `modules/`.
 
 ## Command registration
 
@@ -327,7 +343,7 @@ their existing behavior.
 
 Packaged WebP previews take a direct fast path: native theme browsing returns the already optimized files without initializing a GPU, decoding full artwork, or generating a second thumbnail cache. The worker/GPU path remains available for bundles lacking prebuilt previews.
 
-Custom theme catalog loading (`services/theme_catalog.rs`) runs file reads, JSON
+Custom theme catalog loading (`themes/catalog.rs`) runs file reads, JSON
 parsing, image materialization, and thumbnail preparation on a blocking worker.
 `list_custom_themes` keeps its array shape and adds a runtime-only `preview` object
 with `themeId`, `logo`, and `hero` paths. Branding contains cached display paths or
@@ -339,13 +355,13 @@ concurrent reads and reloads only on startup or the explicit reload action.
 
 ## Windows runtime orchestration
 
-`src-tauri/src/runtimes/` owns Wine detection, validation, prefix preparation,
+`src-tauri/src/modules/compatibility/adapters/wine/` owns Wine detection, validation, prefix preparation,
 per-game containers (`containers/`), CrossOver-class capability probes, processes
 and logs. See [CONTAINERS.md](CONTAINERS.md). `commands/runtimes.rs` exposes `windows_compatibility`,
 `install_windows_compatibility`, `compatibility_catalog`,
 `compatibility_settings`,
 `update_compatibility_settings`, `detect_runtimes`, `register_wine_runtime` and
-`runtime_diagnostics`. `runtimes/settings.rs` merges SQLite global defaults with
+`runtime_diagnostics`. `modules/compatibility/adapters/wine/settings.rs` merges SQLite global defaults with
 optional per-game overrides at launch, applies bounded environment/registry
 settings, and rejects unavailable backends. Display values are canonicalized to
 a 1920×1080 virtual desktop with Retina off at load, save and profile resolution;

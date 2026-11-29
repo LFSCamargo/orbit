@@ -1,5 +1,5 @@
 use super::GameRepository;
-use crate::services::library::EntryState;
+use crate::modules::library::use_cases::listing::merge::EntryState;
 use anyhow::{anyhow, Result};
 use std::collections::HashMap;
 

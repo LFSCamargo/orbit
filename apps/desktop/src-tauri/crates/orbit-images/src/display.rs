@@ -27,53 +27,6 @@ pub fn display_image(bytes: &[u8], slot: Slot) -> Option<RgbaImage> {
     Some(resize_cpu(&image, size))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use image::{DynamicImage, ImageFormat, Rgba};
-    use std::io::Cursor;
-
-    fn png(image: RgbaImage) -> Vec<u8> {
-        let mut bytes = Cursor::new(Vec::new());
-        DynamicImage::ImageRgba8(image)
-            .write_to(&mut bytes, ImageFormat::Png)
-            .unwrap();
-        bytes.into_inner()
-    }
-
-    #[test]
-    fn opaque_backgrounds_are_compressed_once_and_transparent_logos_stay_transparent() {
-        let source = png(RgbaImage::from_pixel(1000, 500, Rgba([70, 120, 180, 255])));
-        let optimized = optimize_theme(&source, Slot::Hero).unwrap();
-        assert_eq!(optimized.mime, "image/jpeg");
-        let repeated = optimize_theme(&optimized.bytes, Slot::Hero).unwrap();
-        assert_eq!(optimized.bytes, repeated.bytes);
-        let source = png(RgbaImage::from_pixel(1200, 600, Rgba([200, 20, 70, 128])));
-        let logo = optimize_theme(&source, Slot::Logo).unwrap();
-        assert_eq!(logo.mime, "image/png");
-        let image = decode(&logo.bytes).unwrap();
-        assert!(image.width() <= 1024 && image.height() <= 512);
-        assert!(image.pixels().any(|pixel| pixel[3] < 255));
-    }
-
-    #[test]
-    fn display_logos_reduce_decoded_memory_and_preserve_alpha() {
-        let source = RgbaImage::from_fn(2400, 1000, |x, _| {
-            Rgba([220, 30, 10, if x < 100 { 0 } else { 128 }])
-        });
-        let output = display_image(&png(source), Slot::Logo).unwrap();
-        assert!(output.width() <= 1024 && output.height() <= 512);
-        assert!(output.pixels().any(|pixel| pixel[3] < 255));
-    }
-
-    #[test]
-    fn wallpapers_keep_their_original_aspect_ratio_without_upscaling() {
-        let source = RgbaImage::from_pixel(1200, 400, Rgba([70, 140, 200, 255]));
-        let output = display_image(&png(source), Slot::Hero).unwrap();
-        assert_eq!(output.dimensions(), (1200, 400));
-    }
-}
-
 pub struct OptimizedImage {
     pub bytes: Vec<u8>,
     pub mime: &'static str,
@@ -129,4 +82,51 @@ pub fn optimize_theme(bytes: &[u8], slot: Slot) -> Option<OptimizedImage> {
         bytes: output,
         mime,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{DynamicImage, ImageFormat, Rgba};
+    use std::io::Cursor;
+
+    fn png(image: RgbaImage) -> Vec<u8> {
+        let mut bytes = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(image)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn opaque_backgrounds_are_compressed_once_and_transparent_logos_stay_transparent() {
+        let source = png(RgbaImage::from_pixel(1000, 500, Rgba([70, 120, 180, 255])));
+        let optimized = optimize_theme(&source, Slot::Hero).unwrap();
+        assert_eq!(optimized.mime, "image/jpeg");
+        let repeated = optimize_theme(&optimized.bytes, Slot::Hero).unwrap();
+        assert_eq!(optimized.bytes, repeated.bytes);
+        let source = png(RgbaImage::from_pixel(1200, 600, Rgba([200, 20, 70, 128])));
+        let logo = optimize_theme(&source, Slot::Logo).unwrap();
+        assert_eq!(logo.mime, "image/png");
+        let image = decode(&logo.bytes).unwrap();
+        assert!(image.width() <= 1024 && image.height() <= 512);
+        assert!(image.pixels().any(|pixel| pixel[3] < 255));
+    }
+
+    #[test]
+    fn display_logos_reduce_decoded_memory_and_preserve_alpha() {
+        let source = RgbaImage::from_fn(2400, 1000, |x, _| {
+            Rgba([220, 30, 10, if x < 100 { 0 } else { 128 }])
+        });
+        let output = display_image(&png(source), Slot::Logo).unwrap();
+        assert!(output.width() <= 1024 && output.height() <= 512);
+        assert!(output.pixels().any(|pixel| pixel[3] < 255));
+    }
+
+    #[test]
+    fn wallpapers_keep_their_original_aspect_ratio_without_upscaling() {
+        let source = RgbaImage::from_pixel(1200, 400, Rgba([70, 140, 200, 255]));
+        let output = display_image(&png(source), Slot::Hero).unwrap();
+        assert_eq!(output.dimensions(), (1200, 400));
+    }
 }

@@ -37,7 +37,7 @@ Move only the reported files.
 - New screen → `apps/desktop/src/modules/<name>/`.
 - Module-only UI stays in that module's `components/`. Shared UI → `apps/desktop/src/components/<area>/`, one component per file.
 - Shared hook → `src/hooks/`. Zustand store → `src/stores/*.store.ts`.
-- Tauri command group → `src-tauri/src/commands/`. Importer → `importers/`. Service → `services/`. `lib.rs` stays wiring only.
+- Tauri command group → `src-tauri/src/commands/`. Provider, source or importer → an adapter in `modules/<domain>/`: declare it in `structs/adapters.rs`, put its `impl` blocks in `adapters/<name>/`, and add it to the registry in `adapters/mod.rs`. Traits go in `ports/` (one per file), the data they exchange in `structs/ports.rs`, the code commands call in `use_cases/`. `lib.rs` stays wiring only.
 - Landing UI → `apps/landing/src/components/<area>/`, one component per file. Helpers → `src/lib/`.
 
 Update imports in the same change. Update the folder tree in the matching doc when a directory is added or renamed. Run `bun run typecheck` for each app whose imports moved. Do not move tests away from the module they cover.

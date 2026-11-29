@@ -10,8 +10,10 @@ use crate::models::{
     CreateGameRequest, Game, GameArtwork, GameOverrides, GamePlatform, GameProvider, GameSession,
     ImportedGame, LaunchConfiguration, SessionStopReason, UpdateGameRequest, UpsertResult,
 };
-use crate::services::artwork::{is_heavy_base64_data_url, materialize_heavy_artwork};
-use crate::services::metadata_merge::{is_placeholder_description, merge_artwork};
+use crate::modules::metadata::helpers::artwork_cache::{
+    is_heavy_base64_data_url, materialize_heavy_artwork,
+};
+use crate::modules::metadata::helpers::merge::{is_placeholder_description, merge_artwork};
 
 pub struct GameRepository {
     pub(crate) conn: Mutex<Connection>,
@@ -700,7 +702,9 @@ mod tests {
     fn heavy_data_url() -> String {
         format!(
             "data:image/png;base64,{}",
-            "A".repeat(crate::services::artwork::MAX_INLINE_ARTWORK_CHARS + 64)
+            "A".repeat(
+                crate::modules::metadata::helpers::artwork_cache::MAX_INLINE_ARTWORK_CHARS + 64
+            )
         )
     }
 

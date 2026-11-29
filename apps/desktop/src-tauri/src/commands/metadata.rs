@@ -1,9 +1,9 @@
 use serde::Serialize;
 use tauri::State;
 
-use crate::services::metadata_enrichment::MetadataEnrichmentService;
-use crate::services::thegamesdb;
-use crate::utils::api_keys::{steamgriddb_api_key, thegamesdb_api_key};
+use crate::modules::metadata::adapters::thegamesdb;
+use crate::modules::metadata::use_cases::enrichment::MetadataEnrichmentService;
+use crate::modules::settings::use_cases::general::{steamgriddb_api_key, thegamesdb_api_key};
 use crate::utils::paths::metadata_cache_path;
 use crate::AppState;
 
@@ -92,7 +92,9 @@ pub async fn test_metadata_api_keys(
     }
 
     if let Some(key) = steamgriddb_api_key(&state.repo) {
-        match crate::services::steamgrid::fetch_steamgrid_assets(&key, "620").await {
+        match crate::modules::metadata::adapters::steamgriddb::fetch_steamgrid_assets(&key, "620")
+            .await
+        {
             Ok(_) => {
                 steamgriddb_ok = true;
                 messages.push("SteamGridDB connected".into());

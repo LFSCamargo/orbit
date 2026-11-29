@@ -1,7 +1,7 @@
 //! Cached Xbox Cloud Gaming catalog per market, in the metadata cache file.
 //! Cached entries are browse-only and never library games.
 use super::MetadataCacheRepository;
-use crate::services::xcloud_catalog::XcloudCatalogEntry;
+use crate::modules::library::adapters::xbox::catalog::XcloudCatalogEntry;
 use anyhow::{anyhow, Result};
 use rusqlite::params;
 

@@ -30,7 +30,7 @@ every entry. Installation never requires administrator privileges or writes to
 
 ## Per-component installation
 
-`runtimes/components.rs` manages a shared `components/` directory under Orbit's
+`modules/compatibility/use_cases/components/mod.rs` manages a shared `components/` directory under Orbit's
 runtime root. Each installed component writes an `orbit-component.json` manifest
 and is keyed by `(component_id, version)`. Installable components:
 
@@ -74,7 +74,7 @@ download.
 Several versions of a component can be installed side by side. Which one a
 launch uses is a stored setting, not an accident of install order:
 
-- `runtimes/selections.rs` keeps `windows-compatibility-active-components-v1`
+- `modules/compatibility/use_cases/components/selections.rs` keeps `windows-compatibility-active-components-v1`
   in SQLite as `component id -> installed version`.
 - `set_active_component` rejects a version that is not in the component store,
   so the UI can never select something launch would fail to find.
@@ -144,7 +144,7 @@ versioned option automatically.
 
 GPTK 4.x betas (and Apple's own 3.0 package) are only available through Apple's
 authenticated download, so they are never in any public release feed. Instead,
-`runtimes/gptk_local.rs` **detects the DMGs you already own** and imports them:
+`modules/compatibility/adapters/gptk/local.rs` **detects the DMGs you already own** and imports them:
 
 - Scan is bounded (depth 1) over `~/Downloads`, matching Apple's
   `Game_Porting_Toolkit_<version>.dmg` and
@@ -170,7 +170,7 @@ Orbit modifies nothing inside Apple's DMG and never uploads or mirrors it. The
 
 ## Online component catalog
 
-`runtimes/catalog.rs` reads bounded pages from public GitHub release APIs for
+`modules/compatibility/adapters/wine/catalog.rs` reads bounded pages from public GitHub release APIs for
 Wine Stable/Development/Staging, DXVK-macOS, DXMT, MoltenVK, vkd3d-proton and
 the versioned Gcenx Game Porting Toolkit releases. Drafts and incompatible
 assets are skipped; public prereleases are included and labelled. Responses are
@@ -262,7 +262,7 @@ toggle and unlocks both DLSS Super Resolution (`nvngx_dlss.dll`) and DLSS Frame
 Generation (`nvngx_dlssg.dll`) on macOS 26+ when the game and package support
 them.
 
-Startup cleanup in `runtimes/retired_components.rs` drops Orbit's own component
+Startup cleanup in `modules/compatibility/adapters/wine/retired_components.rs` drops Orbit's own component
 manifests that only pointed at a retired third-party engine folder, and clears
 active selections that used them. It never deletes files outside Orbit's
 component store, and it skips any folder that holds more than the pointer.
@@ -295,7 +295,7 @@ are implemented. Direct `.exe` imports select Wine explicitly.
 
 The implementation extends those paths without rebuilding screens:
 
-1. Introduce the `runtimes/` boundary and typed `WineProfile`.
+1. Introduce the `modules/compatibility/adapters/wine/` boundary and typed `WineProfile`.
 2. Probe installed Wine executables and validate selected Windows PE files.
 3. Initialize one prefix per game, launch with literal argv and monitor the owned
    Wine session, preserving existing launch strategies for other configurations.
@@ -330,7 +330,7 @@ slice does not yet manage. Prefer an already installed, self-contained game.
 
 ## Architecture and persistence
 
-- `runtimes/mod.rs`: typed profile and `RuntimeAdapter` / `RuntimeProcess` contracts.
+- `modules/compatibility/adapters/wine/mod.rs`: typed profile and `RuntimeAdapter` / `RuntimeProcess` contracts.
 - `detection.rs`: bounded candidate discovery and executable probes.
 - `validation.rs`: absolute paths, no parent traversal, Windows PE header checks.
 - `prefix.rs`: creation, ownership/version marker and failed-setup cleanup.

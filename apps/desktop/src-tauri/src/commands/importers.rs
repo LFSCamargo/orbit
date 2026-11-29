@@ -3,11 +3,15 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use tauri::State;
 
-use crate::importers::{
-    import_manual_path, AstrisImporter, GameImporter, NativeAppImporter, SteamImporter,
-    SteamWindowsImporter,
-};
-use crate::services::{import_artwork, LibrarySyncService, MetadataEnrichmentService};
+use crate::modules::library::adapters::manual::importer::import_manual_path;
+use crate::modules::library::ports::source::GameImporter;
+use crate::modules::library::structs::adapters::AstrisImporter;
+use crate::modules::library::structs::adapters::NativeAppImporter;
+use crate::modules::library::structs::adapters::SteamImporter;
+use crate::modules::library::structs::adapters::SteamWindowsImporter;
+use crate::modules::library::use_cases::sync::LibrarySyncService;
+use crate::modules::metadata::use_cases::artwork_fallback as import_artwork;
+use crate::modules::metadata::use_cases::enrichment::MetadataEnrichmentService;
 use crate::AppState;
 
 #[derive(Debug, Serialize)]
@@ -29,31 +33,19 @@ pub struct ScanResult {
 
 #[tauri::command]
 pub async fn detect_importers() -> Result<Vec<ImporterStatus>, String> {
-    let steam = SteamImporter::new(None);
-    let native = NativeAppImporter::new();
-
-    let astris = AstrisImporter::new(Vec::new());
-
-    Ok(vec![
-        ImporterStatus {
-            id: "astris".into(),
-            detected: astris.detect().await.unwrap_or(false),
-            label: "Nintendo Switch (Astris)".into(),
+    let mut statuses = Vec::new();
+    for provider in crate::modules::library::adapters::all() {
+        let Some(detector) = provider.detector() else {
+            continue;
+        };
+        statuses.push(ImporterStatus {
+            id: provider.id().as_str().into(),
+            detected: detector.detect().await.unwrap_or(false),
+            label: provider.label().into(),
             experimental: false,
-        },
-        ImporterStatus {
-            id: "steam".into(),
-            detected: steam.detect().await.unwrap_or(false),
-            label: "Steam".into(),
-            experimental: false,
-        },
-        ImporterStatus {
-            id: "native".into(),
-            detected: native.detect().await.unwrap_or(false),
-            label: "macOS Applications".into(),
-            experimental: false,
-        },
-    ])
+        });
+    }
+    Ok(statuses)
 }
 
 #[tauri::command]
@@ -98,18 +90,24 @@ pub async fn scan_steam_installations(
         use tauri::Manager;
         let state = app.state::<AppState>();
         let runtime =
-            crate::services::steam_windows::play_wine_binary(&state.repo).unwrap_or_default();
-        let paths = crate::services::install_locations::merge_library_paths(
-            &crate::services::steam_windows::preferences(&state.repo)?.additional_library_paths,
+            crate::modules::clients::adapters::steam::windows::play_wine_binary(&state.repo)
+                .unwrap_or_default();
+        let paths = crate::modules::storage::use_cases::locations::merge_library_paths(
+            &crate::modules::auth::adapters::steam::account::preferences(&state.repo)?
+                .additional_library_paths,
         );
-        let owned = crate::services::steam_windows::stored_entries(&state.repo)?
-            .into_iter()
-            .map(|entry| (entry.app_id, entry.title))
-            .collect();
+        let owned =
+            crate::modules::library::adapters::steam::windows_library::stored_entries(&state.repo)?
+                .into_iter()
+                .map(|entry| (entry.app_id, entry.title))
+                .collect();
         SteamWindowsImporter::new()
             .with_runtime(runtime)
             .with_library_paths(paths)
-            .with_owned(owned, crate::services::steam_windows::wine_steam_root())
+            .with_owned(
+                owned,
+                crate::modules::clients::adapters::steam::windows::wine_steam_root(),
+            )
             .imported_games()
             .map_err(|err| err.to_string())
     })
@@ -144,7 +142,9 @@ async fn finalize_scan(
             new_ids.contains(id)
                 || state.repo.get_game(id).ok().flatten().is_some_and(|game| {
                     import_artwork::needs_artwork(&game.artwork)
-                        || crate::services::metadata_enrichment::needs_steam_square(&game)
+                        || crate::modules::metadata::use_cases::enrichment::needs_steam_square(
+                            &game,
+                        )
                 })
         })
         .cloned()

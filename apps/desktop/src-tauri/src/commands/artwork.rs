@@ -1,8 +1,9 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use tauri::State;
 
-use crate::services::artwork;
-use crate::services::public_artwork::{self, ArtworkSearchHit};
+use crate::modules::metadata::adapters::rawg as public_artwork;
+use crate::modules::metadata::helpers::artwork_cache as artwork;
+use crate::modules::metadata::structs::ports::ArtworkSearchHit;
 use crate::AppState;
 
 #[tauri::command]
@@ -54,12 +55,7 @@ fn mime_from_path(path: &str) -> String {
 }
 
 fn rawg_api_key(state: &State<'_, AppState>) -> Result<String, String> {
-    state
-        .repo
-        .get_setting("rawgApiKey")
-        .map_err(|err| err.to_string())?
-        .and_then(|value| value.as_str().map(|s| s.to_string()))
-        .filter(|key| !key.trim().is_empty())
+    crate::modules::settings::use_cases::general::rawg_api_key(&state.repo)
         .ok_or_else(|| "RAWG API key not configured".into())
 }
 
@@ -70,8 +66,8 @@ pub async fn search_game_artwork(
     slot: String,
     game_id: Option<String>,
     source: Option<String>,
-) -> Result<crate::services::artwork_search::ArtworkSearchResults, String> {
-    crate::services::artwork_search::search(
+) -> Result<crate::modules::metadata::use_cases::artwork_search::ArtworkSearchResults, String> {
+    crate::modules::metadata::use_cases::artwork_search::search(
         &state.repo,
         &query,
         &slot,

@@ -1,4 +1,4 @@
-use crate::services::glass_material::{self, GlassMaterial};
+use crate::themes::glass::{self as glass_material, GlassMaterial};
 
 #[tauri::command]
 pub async fn get_glass_material() -> Result<GlassMaterial, String> {

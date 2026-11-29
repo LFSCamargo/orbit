@@ -1,12 +1,11 @@
-use crate::{
-    runtimes::{
-        self,
-        components::{ComponentSpec, InstalledComponent},
-        detection::{self, WineInstallation},
-        homebrew::GptkFormula,
-    },
-    AppState,
+use crate::modules::compatibility::adapters::gptk::homebrew::GptkFormula;
+use crate::modules::compatibility::adapters::wine::{
+    self as runtimes,
+    detection::{self, WineInstallation},
 };
+use crate::modules::compatibility::use_cases::components::{ComponentSpec, InstalledComponent};
+use crate::modules::settings::use_cases::compatibility::WINE_RUNTIME;
+use crate::AppState;
 use tauri::{ipc::Channel, AppHandle, Manager};
 
 #[tauri::command]
@@ -26,10 +25,7 @@ pub async fn install_windows_compatibility(
             let _ = on_progress.send(update);
         })
         .map_err(|e| format!("{e:#}"))?;
-        app.state::<AppState>()
-            .repo
-            .set_setting("wine-runtime", &serde_json::json!(runtime.path))
-            .map_err(|e| e.to_string())?;
+        WINE_RUNTIME.save(&*app.state::<AppState>().repo, &runtime.path)?;
         Ok(runtime)
     })
     .await
@@ -84,10 +80,7 @@ pub async fn install_orbit_wine(
             let _ = on_progress.send(update);
         })
         .map_err(|e| format!("{e:#}"))?;
-        app.state::<AppState>()
-            .repo
-            .set_setting("wine-runtime", &serde_json::json!(status.path))
-            .map_err(|e| e.to_string())?;
+        WINE_RUNTIME.save(&*app.state::<AppState>().repo, &status.path)?;
         Ok(status)
     })
     .await
@@ -184,12 +177,9 @@ fn switch_orbit_wine(
     let before = runtimes::orbit_wine_selection::play_loader(&state.repo, root);
     let loader = runtimes::orbit_wine_selection::select(&state.repo, root, version)
         .map_err(|e| format!("{e:#}"))?;
-    state
-        .repo
-        .set_setting("wine-runtime", &serde_json::json!(loader.to_string_lossy()))
-        .map_err(|e| e.to_string())?;
+    WINE_RUNTIME.save(&*state.repo, &loader.to_string_lossy().into_owned())?;
     if before.as_deref() != Some(loader.as_path()) {
-        crate::services::steam_resident::stop_all_except(None);
+        crate::modules::clients::use_cases::release::release_idle("steam-windows", None);
     }
     Ok(())
 }
@@ -224,12 +214,8 @@ pub fn update_compatibility_settings(
 #[tauri::command]
 pub async fn detect_runtimes(app: AppHandle) -> Result<Vec<WineInstallation>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let custom = app
-            .state::<AppState>()
-            .repo
-            .get_setting("wine-runtime")
-            .map_err(|e| e.to_string())?;
-        Ok(detection::detect(custom.as_ref().and_then(|v| v.as_str())))
+        let custom = WINE_RUNTIME.load_lossy(&*app.state::<AppState>().repo)?;
+        Ok(detection::detect(custom.as_deref()))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -242,10 +228,7 @@ pub async fn register_wine_runtime(
     tauri::async_runtime::spawn_blocking(move || {
         let runtime =
             detection::probe(std::path::Path::new(&path)).map_err(|e| format!("{e:#}"))?;
-        app.state::<AppState>()
-            .repo
-            .set_setting("wine-runtime", &serde_json::json!(runtime.path))
-            .map_err(|e| e.to_string())?;
+        WINE_RUNTIME.save(&*app.state::<AppState>().repo, &runtime.path)?;
         Ok(runtime)
     })
     .await
@@ -258,9 +241,13 @@ pub async fn install_component(
     on_progress: Channel<runtimes::manager::SetupProgress>,
 ) -> Result<InstalledComponent, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        runtimes::components::install(&runtimes::root(), spec, |update| {
-            let _ = on_progress.send(update);
-        })
+        crate::modules::compatibility::use_cases::components::install(
+            &runtimes::root(),
+            spec,
+            |update| {
+                let _ = on_progress.send(update);
+            },
+        )
         .map_err(|e| format!("{e:#}"))
     })
     .await
@@ -269,7 +256,11 @@ pub async fn install_component(
 
 #[tauri::command]
 pub async fn component_status() -> Result<Vec<InstalledComponent>, String> {
-    Ok(runtimes::components::installed_components(&runtimes::root()))
+    Ok(
+        crate::modules::compatibility::use_cases::components::installed_components(
+            &runtimes::root(),
+        ),
+    )
 }
 
 #[tauri::command]
@@ -278,9 +269,13 @@ pub async fn install_gptk_via_homebrew(
     on_progress: Channel<String>,
 ) -> Result<InstalledComponent, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        runtimes::homebrew::install_gptk(&runtimes::root(), &formula, |update| {
-            let _ = on_progress.send(update.into());
-        })
+        crate::modules::compatibility::adapters::gptk::homebrew::install_gptk(
+            &runtimes::root(),
+            &formula,
+            |update| {
+                let _ = on_progress.send(update.into());
+            },
+        )
         .map_err(|e| format!("{e:#}"))
     })
     .await
@@ -293,9 +288,13 @@ pub async fn install_local_gptk_package(
     on_progress: Channel<runtimes::manager::SetupProgress>,
 ) -> Result<InstalledComponent, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        runtimes::gptk_local::import(&runtimes::root(), std::path::Path::new(&path), |update| {
-            let _ = on_progress.send(update);
-        })
+        crate::modules::compatibility::adapters::gptk::local::import(
+            &runtimes::root(),
+            std::path::Path::new(&path),
+            |update| {
+                let _ = on_progress.send(update);
+            },
+        )
         .map_err(|e| format!("{e:#}"))
     })
     .await
@@ -309,7 +308,7 @@ pub async fn register_component_path(
     path: String,
 ) -> Result<InstalledComponent, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        runtimes::components::register(
+        crate::modules::compatibility::use_cases::components::register(
             &runtimes::root(),
             id,
             version,
@@ -324,9 +323,15 @@ pub async fn register_component_path(
 #[tauri::command]
 pub async fn active_components(
     app: AppHandle,
-) -> Result<runtimes::selections::ActiveComponents, String> {
+) -> Result<
+    crate::modules::compatibility::use_cases::components::selections::ActiveComponents,
+    String,
+> {
     let actives = tauri::async_runtime::spawn_blocking(move || {
-        runtimes::selections::load(&app.state::<AppState>().repo).map_err(|e| format!("{e:#}"))
+        crate::modules::compatibility::use_cases::components::selections::load(
+            &app.state::<AppState>().repo,
+        )
+        .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -336,10 +341,13 @@ pub async fn active_components(
 #[tauri::command]
 pub async fn component_views(
     app: AppHandle,
-) -> Result<runtimes::selections::ComponentViews, String> {
+) -> Result<crate::modules::compatibility::use_cases::components::selections::ComponentViews, String>
+{
     tauri::async_runtime::spawn_blocking(move || {
-        runtimes::selections::load_views(&app.state::<AppState>().repo)
-            .map_err(|e| format!("{e:#}"))
+        crate::modules::compatibility::use_cases::components::selections::load_views(
+            &app.state::<AppState>().repo,
+        )
+        .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -350,10 +358,15 @@ pub async fn set_component_view(
     app: AppHandle,
     group: String,
     key: String,
-) -> Result<runtimes::selections::ComponentViews, String> {
+) -> Result<crate::modules::compatibility::use_cases::components::selections::ComponentViews, String>
+{
     tauri::async_runtime::spawn_blocking(move || {
-        runtimes::selections::set_view(&app.state::<AppState>().repo, &group, &key)
-            .map_err(|e| format!("{e:#}"))
+        crate::modules::compatibility::use_cases::components::selections::set_view(
+            &app.state::<AppState>().repo,
+            &group,
+            &key,
+        )
+        .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -364,9 +377,12 @@ pub async fn set_active_component(
     app: AppHandle,
     component: String,
     version: String,
-) -> Result<runtimes::selections::ActiveComponents, String> {
+) -> Result<
+    crate::modules::compatibility::use_cases::components::selections::ActiveComponents,
+    String,
+> {
     tauri::async_runtime::spawn_blocking(move || {
-        runtimes::selections::set_active(
+        crate::modules::compatibility::use_cases::components::selections::set_active(
             &app.state::<AppState>().repo,
             &runtimes::root(),
             &component,

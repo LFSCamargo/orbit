@@ -44,7 +44,7 @@ From commits + diff, identify (desktop paths are under `apps/desktop/`):
 | Signal             | Where to look                                                      |
 | ------------------ | ------------------------------------------------------------------ |
 | Feature scope      | `src/modules/`, `src/components/`                                  |
-| Tauri / backend    | `src-tauri/src/commands/`, `importers/`, `launching/`              |
+| Tauri / backend    | `src-tauri/src/commands/`, `modules/`                              |
 | Themes             | `src/themes/`, `docs/UI.mdc`, `docs/THEMES.md`, `docs/examples/`   |
 | Controller / focus | `src/controllers/`                                                 |
 | Landing site       | `apps/landing/src/`, `docs/LANDING.md`                             |
