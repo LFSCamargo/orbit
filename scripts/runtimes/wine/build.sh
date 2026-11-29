@@ -10,21 +10,43 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SOURCES="$ROOT/scripts/runtimes/wine/sources.json"
 # The Orbit Wine version (CrossOver version plus Orbit's rebuild number)
 # names the component folder; the CrossOver version names the source tarball.
-VERSION="$(node -p "require('$SOURCES').release.version")"
-CROSSOVER_VERSION="$(node -p "require('$SOURCES').crossover.version")"
+{
+  IFS= read -r VERSION
+  IFS= read -r CROSSOVER_VERSION
+  IFS= read -r SHA256
+  IFS= read -r URL
+  IFS= read -r MONO_VERSION
+  IFS= read -r MONO_URL
+  IFS= read -r MONO_SHA256
+  IFS= read -r GECKO_VERSION
+  IFS= read -r SDL_VERSION
+  IFS= read -r SDL_URL
+  IFS= read -r SDL_SHA256
+} < <(node -e '
+  const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+  const values = [
+    s.release.version,
+    s.crossover.version,
+    s.crossover.sha256,
+    s.crossover.url,
+    s.mono.version,
+    s.mono.url,
+    s.mono.sha256,
+    s.gecko.version,
+    s.sdl2.version,
+    s.sdl2.url,
+    s.sdl2.sha256,
+  ]
+  for (const v of values) {
+    if (typeof v !== "string" || v.includes("\n")) process.exit(1)
+    console.log(v)
+  }
+' "$SOURCES")
+
 if [[ "$VERSION" != "$CROSSOVER_VERSION" && "$VERSION" != "$CROSSOVER_VERSION"-* ]]; then
   echo "release.version $VERSION is not a build of CrossOver $CROSSOVER_VERSION" >&2
   exit 2
 fi
-SHA256="$(node -p "require('$SOURCES').crossover.sha256")"
-URL="$(node -p "require('$SOURCES').crossover.url")"
-MONO_VERSION="$(node -p "require('$SOURCES').mono.version")"
-MONO_URL="$(node -p "require('$SOURCES').mono.url")"
-MONO_SHA256="$(node -p "require('$SOURCES').mono.sha256")"
-GECKO_VERSION="$(node -p "require('$SOURCES').gecko.version")"
-SDL_VERSION="$(node -p "require('$SOURCES').sdl2.version")"
-SDL_URL="$(node -p "require('$SOURCES').sdl2.url")"
-SDL_SHA256="$(node -p "require('$SOURCES').sdl2.sha256")"
 WORK="${ORBIT_WINE_WORK:-$HOME/work/orbit-wine-build}"
 ORBIT="$HOME/Library/Application Support/Orbit"
 DEST="${ORBIT_WINE_DEST:-$ORBIT/runtimes/components/orbit-wine/$VERSION}"
@@ -40,27 +62,29 @@ if [[ ! -f "$DEPS_FROM/libSDL2-2.0.0.dylib" ]]; then
   exit 2
 fi
 
+fetch_verified() { # url sha256 dest
+  local url="$1" sha="$2" dest="$3"
+  if [[ ! -f "$dest" ]]; then
+    curl -fL --proto '=https' --tlsv1.2 -o "$dest.part" "$url"
+    if ! echo "$sha  $dest.part" | shasum -a 256 -c -; then
+      rm -f "$dest.part"
+      return 1
+    fi
+    mv "$dest.part" "$dest"
+  else
+    echo "$sha  $dest" | shasum -a 256 -c -
+  fi
+}
+
 mkdir -p "$WORK/src" "$WORK/deps/include" "$WORK/deps/lib" "$WORK/build"
 TARBALL="$WORK/crossover-sources-$CROSSOVER_VERSION.tar.gz"
-if [[ ! -f "$TARBALL" ]]; then
-  curl -fL --proto '=https' -o "$TARBALL.part" "$URL"
-  mv "$TARBALL.part" "$TARBALL"
-fi
-echo "$SHA256  $TARBALL" | shasum -a 256 -c -
+fetch_verified "$URL" "$SHA256" "$TARBALL"
 MONO_TARBALL="$WORK/wine-mono-$MONO_VERSION-x86.tar.xz"
-if [[ ! -f "$MONO_TARBALL" ]]; then
-  curl -fL --proto '=https' -o "$MONO_TARBALL.part" "$MONO_URL"
-  mv "$MONO_TARBALL.part" "$MONO_TARBALL"
-fi
-echo "$MONO_SHA256  $MONO_TARBALL" | shasum -a 256 -c -
+fetch_verified "$MONO_URL" "$MONO_SHA256" "$MONO_TARBALL"
 # SDL2 headers for winebus' SDL backend (controllers → XInput). Only the
 # headers are used; the library is the Gcenx bundle's x86_64 build.
 SDL_TARBALL="$WORK/SDL2-$SDL_VERSION.tar.gz"
-if [[ ! -f "$SDL_TARBALL" ]]; then
-  curl -fL --proto '=https' -o "$SDL_TARBALL.part" "$SDL_URL"
-  mv "$SDL_TARBALL.part" "$SDL_TARBALL"
-fi
-echo "$SDL_SHA256  $SDL_TARBALL" | shasum -a 256 -c -
+fetch_verified "$SDL_URL" "$SDL_SHA256" "$SDL_TARBALL"
 if [[ ! -d "$WORK/src/sources/wine" ]]; then
   tar -xzf "$TARBALL" -C "$WORK/src" sources/wine
 fi

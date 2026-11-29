@@ -1,6 +1,6 @@
 # OpenGrep / Semgrep rules for Orbit. Run with `bun run security:sast`.
 # Mirrors .cursor/rules/security-first.mdc: no eval, no raw HTML, no secrets in
-# source, no shell strings built from values.
+# source, no shell strings built from values, parameterized SQL only.
 rules:
   - id: orbit-no-eval
     pattern-either:
@@ -11,14 +11,23 @@ rules:
     severity: ERROR
 
   - id: orbit-no-dangerously-set-inner-html
-    pattern: <$EL dangerouslySetInnerHTML={...} />
-    message: 'dangerouslySetInnerHTML renders untrusted HTML. Render text, or sanitize in Rust.'
-    languages: [typescript]
+    pattern-either:
+      - pattern: '<$EL dangerouslySetInnerHTML={...} />'
+      - pattern: '$EL.innerHTML = ...'
+      - pattern: '$EL.outerHTML = ...'
+      - pattern: '$EL.insertAdjacentHTML(...)'
+      - pattern: 'document.write(...)'
+    message: 'Raw HTML sink renders untrusted HTML. Render text, or sanitize in Rust.'
+    languages: [typescript, javascript]
     severity: ERROR
     paths:
       exclude:
         # Reviewed: JSON-LD from JSON.stringify with every < escaped (Next.js pattern).
-        - apps/landing/src/components/seo/JsonLd.tsx
+        - /apps/landing/src/components/seo/JsonLd.tsx
+        # Reviewed: jsdom unit tests setting static DOM fixtures via document.body.innerHTML.
+        - '**/__tests__/**'
+        - '**/*.test.ts'
+        - '**/*.test.tsx'
 
   - id: orbit-no-hardcoded-secret
     pattern-regex: "(?i)(api_key|apikey|secret|password|token)\\s*[:=]\\s*['\"][A-Za-z0-9_\\-]{24,}['\"]"
@@ -34,20 +43,110 @@ rules:
 
   - id: orbit-no-js-shell-interpolation
     pattern-either:
-      - pattern: exec(`...${$VAR}...`, ...)
-      - pattern: execSync(`...${$VAR}...`, ...)
-    message: 'Shell string built from a value. Use execFile / spawn with an argument array.'
+      - pattern: 'exec(`...${$VAR}...`, ...)'
+      - pattern: 'execSync(`...${$VAR}...`, ...)'
+      - pattern: 'exec($A + $B, ...)'
+      - pattern: 'execSync($A + $B, ...)'
+      - pattern: 'spawn(..., { ..., shell: true, ... })'
+      - pattern: 'spawnSync(..., { ..., shell: true, ... })'
+      - pattern: 'execFile(..., { ..., shell: true, ... })'
+      - pattern: 'execFileSync(..., { ..., shell: true, ... })'
+      - pattern: 'Bun.spawn(["sh", "-c", ...], ...)'
+      - pattern: 'Bun.spawn(["bash", "-c", ...], ...)'
+      - pattern: 'Bun.spawn(["/bin/sh", "-c", ...], ...)'
+      - pattern: 'Bun.spawn(["/bin/bash", "-c", ...], ...)'
+      - pattern: 'Bun.spawnSync(["sh", "-c", ...], ...)'
+      - pattern: 'Bun.spawnSync(["bash", "-c", ...], ...)'
+      - pattern: 'Bun.spawnSync(["/bin/sh", "-c", ...], ...)'
+      - pattern: 'Bun.spawnSync(["/bin/bash", "-c", ...], ...)'
+    message: 'Shell string or shell: true lets arguments become code. Use execFile / spawn with an argument array.'
     languages: [typescript, javascript]
     severity: WARNING
 
   - id: orbit-no-rust-shell-c
-    patterns:
-      - pattern-either:
-          - pattern: Command::new("sh").args([..., "-c", ...])
-          - pattern: Command::new("bash").args([..., "-c", ...])
-          - pattern: Command::new("zsh").args([..., "-c", ...])
-          - pattern: Command::new("sh").arg("-c")
-          - pattern: Command::new("bash").arg("-c")
+    pattern-either:
+      - pattern: 'Command::new("sh").args([..., "-c", ...])'
+      - pattern: 'Command::new("bash").args([..., "-c", ...])'
+      - pattern: 'Command::new("zsh").args([..., "-c", ...])'
+      - pattern: 'Command::new("/bin/sh").args([..., "-c", ...])'
+      - pattern: 'Command::new("/bin/bash").args([..., "-c", ...])'
+      - pattern: 'Command::new("/bin/zsh").args([..., "-c", ...])'
+      - pattern: 'Command::new("sh").arg("-c")'
+      - pattern: 'Command::new("bash").arg("-c")'
+      - pattern: 'Command::new("zsh").arg("-c")'
+      - pattern: 'Command::new("/bin/sh").arg("-c")'
+      - pattern: 'Command::new("/bin/bash").arg("-c")'
+      - pattern: 'Command::new("/bin/zsh").arg("-c")'
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  let mut $CMD = Command::new("sh");
+                  ...
+                  $CMD.arg("-c")
+              - pattern: |
+                  let mut $CMD = Command::new("bash");
+                  ...
+                  $CMD.arg("-c")
+              - pattern: |
+                  let mut $CMD = Command::new("zsh");
+                  ...
+                  $CMD.arg("-c")
+              - pattern: |
+                  let mut $CMD = Command::new("/bin/sh");
+                  ...
+                  $CMD.arg("-c")
+              - pattern: |
+                  let mut $CMD = Command::new("/bin/bash");
+                  ...
+                  $CMD.arg("-c")
+              - pattern: |
+                  let mut $CMD = Command::new("/bin/zsh");
+                  ...
+                  $CMD.arg("-c")
+              - pattern: |
+                  let mut $CMD = Command::new("sh");
+                  ...
+                  $CMD.args([..., "-c", ...])
+              - pattern: |
+                  let mut $CMD = Command::new("bash");
+                  ...
+                  $CMD.args([..., "-c", ...])
+              - pattern: |
+                  let mut $CMD = Command::new("zsh");
+                  ...
+                  $CMD.args([..., "-c", ...])
+              - pattern: |
+                  let mut $CMD = Command::new("/bin/sh");
+                  ...
+                  $CMD.args([..., "-c", ...])
+              - pattern: |
+                  let mut $CMD = Command::new("/bin/bash");
+                  ...
+                  $CMD.args([..., "-c", ...])
+              - pattern: |
+                  let mut $CMD = Command::new("/bin/zsh");
+                  ...
+                  $CMD.args([..., "-c", ...])
     message: 'Launching through a shell lets arguments become code. Run the program directly with an argument list.'
     languages: [rust]
     severity: WARNING
+    paths:
+      exclude:
+        # Reviewed: #[cfg(test)] fixture spawning a constant trap+sleep child to test session reaping.
+        - /apps/desktop/src-tauri/src/modules/compatibility/adapters/wine/session_reaper.rs
+
+  - id: orbit-no-rust-sql-format
+    pattern-either:
+      - pattern: '$CONN.execute(&format!(...), ...)'
+      - pattern: '$CONN.execute(format!(...).as_str(), ...)'
+      - pattern: '$CONN.prepare(&format!(...))'
+      - pattern: '$CONN.prepare(format!(...).as_str())'
+      - pattern: '$CONN.query_row(&format!(...), ...)'
+      - pattern: '$CONN.query_row(format!(...).as_str(), ...)'
+    message: 'SQL built with format! risks SQL injection. Use parameterized queries (?1, ?2) instead.'
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude:
+        # Reviewed: one-time migration interpolating only hardcoded table literals and a constant subquery.
+        - /apps/desktop/src-tauri/src/database/gamehub_removal.rs

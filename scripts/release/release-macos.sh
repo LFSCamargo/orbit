@@ -61,7 +61,12 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --arch)
-      ARCH="${2:-}"
+      if [[ $# -lt 2 || -z "${2:-}" || "$2" == -* ]]; then
+        echo "error: --arch requires a value" >&2
+        usage >&2
+        exit 1
+      fi
+      ARCH="$2"
       shift 2
       ;;
     --skip-tests)
@@ -216,21 +221,22 @@ check_updater_key() {
   if [[ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+set}" ]]; then
     # A key made without a password (--init-key) signs with an empty one; only
     # a key that has a password is asked for it.
-    local probe
-    probe="$(mktemp -d)"
-    echo orbit > "$probe/probe"
+    PROBE_DIR="$(mktemp -d)"
+    trap 'rm -rf "${PROBE_DIR:-}"' EXIT INT TERM
+    echo orbit > "$PROBE_DIR/probe"
     if TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" bun run --cwd "$DESKTOP_DIR" tauri signer sign \
-      -k "$TAURI_SIGNING_PRIVATE_KEY" "$probe/probe" >/dev/null 2>&1; then
+      "$PROBE_DIR/probe" >/dev/null 2>&1; then
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
     elif [[ -t 0 ]]; then
       read -r -s -p "Updater key password: " TAURI_SIGNING_PRIVATE_KEY_PASSWORD
       echo
     else
-      rm -rf "$probe"
       echo "error: the updater key has a password; set TAURI_SIGNING_PRIVATE_KEY_PASSWORD." >&2
       exit 1
     fi
-    rm -rf "$probe"
+    rm -rf "$PROBE_DIR"
+    PROBE_DIR=""
+    trap - EXIT INT TERM
   fi
   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 }
@@ -387,14 +393,17 @@ echo
 echo "==> Checksums"
 CHECKSUMS="$OUT_DIR/SHA256SUMS.txt"
 : > "$CHECKSUMS"
+RELEASE_FILES=()
 while IFS= read -r file; do
   [[ -z "$file" ]] && continue
+  RELEASE_FILES+=("$file")
   (
     cd "$OUT_DIR"
     shasum -a 256 "$(basename "$file")"
   ) >> "$CHECKSUMS"
 done < <(find "$OUT_DIR" -maxdepth 1 \( -name "*.tar.gz" -o -name "*.dmg" -o -name "*.sig" -o -name "latest.json" \) -type f | sort)
 cat "$CHECKSUMS"
+RELEASE_FILES+=("$CHECKSUMS")
 
 if [[ "$PUBLISH" == true ]]; then
   echo
@@ -402,9 +411,9 @@ if [[ "$PUBLISH" == true ]]; then
   # A draft first: installed Orbits read releases/latest, which must never
   # point at a release whose files are still uploading.
   gh release create "$TAG" --verify-tag --draft --title "Orbit $VERSION" \
-    --notes-file "$NOTES_FILE" "$OUT_DIR"/*
+    --notes-file "$NOTES_FILE" "${RELEASE_FILES[@]}"
   gh release edit "$TAG" --draft=false --latest
-  LIVE="$(curl -fsSL "https://github.com/LFSCamargo/orbit/releases/latest/download/latest.json" |
+  LIVE="$(curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/LFSCamargo/orbit/releases/latest/download/latest.json" |
     node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version" || true)"
   if [[ "$LIVE" == "$VERSION" ]]; then
     echo "    installed Orbits now see $VERSION"

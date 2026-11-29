@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([\w.+-]+))?$/
+const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/
 
 export const DEFAULT_GITHUB_REPO = 'LFSCamargo/orbit'
 
@@ -179,7 +179,9 @@ ${entry}`,
   }
 
   const lines = content.split('\n')
-  const firstReleaseIdx = lines.findIndex((line) => /^## \[\d+\.\d+\.\d+\]/.test(line))
+  const firstReleaseIdx = lines.findIndex((line) =>
+    /^## \[\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\]/.test(line),
+  )
   const insertAt = firstReleaseIdx === -1 ? lines.length : firstReleaseIdx
   const updated = [
     ...lines.slice(0, insertAt),

@@ -18,10 +18,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SOURCES="$ROOT/scripts/runtimes/wine/sources.json"
-read_source() { node -p "require('$SOURCES').$1"; }
-SDL_VERSION="$(read_source sdl2.version)"
-SDL_URL="$(read_source sdl2.url)"
-SDL_SHA256="$(read_source sdl2.sha256)"
+{
+  IFS= read -r SDL_VERSION
+  IFS= read -r SDL_URL
+  IFS= read -r SDL_SHA256
+} < <(node -e '
+  const { sdl2 } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+  for (const v of [sdl2.version, sdl2.url, sdl2.sha256]) {
+    if (typeof v !== "string" || v.includes("\n")) process.exit(1)
+    console.log(v)
+  }
+' "$SOURCES")
 WORK="${ORBIT_SDL_WORK:-$HOME/work/orbit-sdl2-build}"
 ORBIT="$HOME/Library/Application Support/Orbit"
 CC_X86="clang -arch x86_64 -mmacosx-version-min=11.0"
@@ -31,7 +38,14 @@ into=""
 install=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --into) into="$2"; shift 2 ;;
+    --into)
+      if [[ $# -lt 2 || -z "${2:-}" || "$2" == -* ]]; then
+        echo "error: --into requires a directory" >&2
+        exit 2
+      fi
+      into="$2"
+      shift 2
+      ;;
     --install) install=1; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -39,10 +53,15 @@ done
 
 fetch() { # url sha256 dest
   if [[ ! -f "$3" ]]; then
-    curl -fL --proto '=https' -o "$3.part" "$1"
+    curl -fL --proto '=https' --tlsv1.2 -o "$3.part" "$1"
+    if ! echo "$2  $3.part" | shasum -a 256 -c -; then
+      rm -f "$3.part"
+      return 1
+    fi
     mv "$3.part" "$3"
+  else
+    echo "$2  $3" | shasum -a 256 -c -
   fi
-  echo "$2  $3" | shasum -a 256 -c -
 }
 
 mkdir -p "$WORK/src" "$WORK/out"
