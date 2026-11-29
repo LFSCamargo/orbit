@@ -32,9 +32,21 @@ let changelog: Promise<ChangelogRelease[]> | null = null
 
 /** Every release in CHANGELOG.md, newest first; empty when it cannot be read. */
 export function getChangelog(): Promise<ChangelogRelease[]> {
-  changelog ??= readFromRepo('CHANGELOG.md').then((text) =>
-    text ? parseChangelog(text) : [],
-  )
+  if (!changelog) {
+    const pending = readFromRepo('CHANGELOG.md')
+      .then((text) => {
+        if (!text) {
+          if (changelog === pending) changelog = null
+          return []
+        }
+        return parseChangelog(text)
+      })
+      .catch((error: unknown) => {
+        if (changelog === pending) changelog = null
+        throw error
+      })
+    changelog = pending
+  }
   return changelog
 }
 

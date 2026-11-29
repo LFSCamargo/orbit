@@ -38,17 +38,25 @@ let assets: Promise<{
 }> | null = null
 
 function loadAssets() {
-  assets ??= Promise.all([
-    readFile(join(ASSETS, 'og-background.jpg')),
-    readFile(join(ASSETS, 'orbit-logo.png')),
-    readFile(join(ASSETS, 'dm-sans-latin-500-normal.woff')),
-    readFile(join(ASSETS, 'dm-sans-latin-700-normal.woff')),
-  ]).then(([background, logo, medium, bold]) => ({
-    background: `data:image/jpeg;base64,${background.toString('base64')}`,
-    logo: `data:image/png;base64,${logo.toString('base64')}`,
-    medium,
-    bold,
-  }))
+  if (!assets) {
+    const pending = Promise.all([
+      readFile(join(ASSETS, 'og-background.jpg')),
+      readFile(join(ASSETS, 'orbit-logo.png')),
+      readFile(join(ASSETS, 'dm-sans-latin-500-normal.woff')),
+      readFile(join(ASSETS, 'dm-sans-latin-700-normal.woff')),
+    ])
+      .then(([background, logo, medium, bold]) => ({
+        background: `data:image/jpeg;base64,${background.toString('base64')}`,
+        logo: `data:image/png;base64,${logo.toString('base64')}`,
+        medium,
+        bold,
+      }))
+      .catch((error: unknown) => {
+        if (assets === pending) assets = null
+        throw error
+      })
+    assets = pending
+  }
   return assets
 }
 

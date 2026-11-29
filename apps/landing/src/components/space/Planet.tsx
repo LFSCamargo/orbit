@@ -25,6 +25,7 @@ export function Planet() {
   const [size, setSize] = useState(DESIGN)
   const [want3D, setWant3D] = useState(false)
   const [globeReady, setGlobeReady] = useState(false)
+  const [visible, setVisible] = useState(true)
 
   useIsoLayoutEffect(() => {
     const element = ref.current
@@ -37,6 +38,20 @@ export function Planet() {
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const element = ref.current
+    if (!element || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        if (entry) setVisible(entry.isIntersecting)
+      },
+      { threshold: 0 },
+    )
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
@@ -86,6 +101,7 @@ export function Planet() {
           <OrbitGlobe
             width={size.width}
             height={size.height}
+            frameloop={visible ? 'always' : 'never'}
             onReady={() => setGlobeReady(true)}
           />
           <div className={RIM} style={{ width: planet.radius * 2, top: planet.top }} />

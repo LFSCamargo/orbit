@@ -1,3 +1,5 @@
+import { GITHUB_REPO } from './site'
+
 /** Orbit ships for macOS only: a disk image, an app archive, and checksums.
  * Other files on a release (older Windows/Linux builds) are not offered. */
 export type AssetKind = 'dmg' | 'app-archive' | 'checksums'
@@ -23,7 +25,33 @@ export interface Release {
 }
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/
-const DOWNLOAD_HOST = 'https://github.com/'
+const GITHUB_ORIGIN = 'https://github.com'
+const RELEASES_PATH_PREFIX = `/${GITHUB_REPO}/releases/`
+const DOWNLOADS_PATH_PREFIX = `/${GITHUB_REPO}/releases/download/`
+
+function isAllowedGitHubUrl(rawUrl: string, pathPrefix: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    return (
+      parsed.origin === GITHUB_ORIGIN &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      parsed.pathname.startsWith(pathPrefix)
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Validates a release page URL belongs to this Orbit GitHub repository. */
+export function isSafeReleaseUrl(url: string): boolean {
+  return isAllowedGitHubUrl(url, RELEASES_PATH_PREFIX)
+}
+
+/** Validates a release asset download URL belongs to this Orbit GitHub repository. */
+export function isSafeDownloadUrl(url: string): boolean {
+  return isAllowedGitHubUrl(url, DOWNLOADS_PATH_PREFIX)
+}
 
 export function isValidVersion(version: string): boolean {
   return SEMVER_RE.test(version)
@@ -72,7 +100,7 @@ function parseAsset(raw: unknown): ReleaseAsset | null {
   if (!isRecord(raw)) return null
   const { name, browser_download_url: url, size } = raw
   if (typeof name !== 'string' || typeof url !== 'string') return null
-  if (!url.startsWith(DOWNLOAD_HOST)) return null
+  if (!isSafeDownloadUrl(url)) return null
   const kind = classifyAsset(name)
   if (!kind) return null
   return { name, url, size: typeof size === 'number' ? size : 0, ...kind }
@@ -86,6 +114,9 @@ function parseRelease(raw: unknown): Release | null {
   const version = tag.replace(/^v/, '')
   if (!isValidVersion(version)) return null
 
+  const rawHtmlUrl = typeof raw.html_url === 'string' ? raw.html_url : ''
+  const htmlUrl = isSafeReleaseUrl(rawHtmlUrl) ? rawHtmlUrl : ''
+
   const assets = Array.isArray(raw.assets) ? raw.assets : []
   return {
     version,
@@ -94,7 +125,7 @@ function parseRelease(raw: unknown): Release | null {
     notes: typeof raw.body === 'string' ? raw.body : '',
     publishedAt: typeof raw.published_at === 'string' ? raw.published_at : null,
     prerelease: raw.prerelease === true,
-    htmlUrl: typeof raw.html_url === 'string' ? raw.html_url : '',
+    htmlUrl,
     assets: assets.map(parseAsset).filter((a): a is ReleaseAsset => a !== null),
   }
 }

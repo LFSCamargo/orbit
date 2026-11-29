@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { renderToString } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { SiteNav } from '../SiteNav'
 
@@ -92,5 +93,11 @@ describe('SiteNav', () => {
       'href',
       '/download',
     )
+  })
+
+  it('renders cleanly on the server without portals or hydration mismatch', () => {
+    const html = renderToString(<SiteNav />)
+    expect(html).toContain('Download')
+    expect(html).not.toContain('id="mobile-nav"')
   })
 })

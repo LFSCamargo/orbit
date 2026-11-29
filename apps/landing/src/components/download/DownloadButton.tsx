@@ -1,6 +1,11 @@
 import { formatBytes } from '@/lib/format'
 import { archLabel } from '@/lib/labels'
-import { primaryDownload, type Release } from '@/lib/releases'
+import {
+  isSafeDownloadUrl,
+  isSafeReleaseUrl,
+  primaryDownload,
+  type Release,
+} from '@/lib/releases'
 import { RELEASES_URL } from '@/lib/site'
 import { buttonClass } from '@/components/ui/button'
 import { AppleIcon } from './AppleIcon'
@@ -14,11 +19,15 @@ interface DownloadButtonProps {
  * version, architecture and size; GitHub when there is no Mac file. */
 export function DownloadButton({ release, compact = false }: DownloadButtonProps) {
   const asset = release ? primaryDownload(release) : undefined
+  const safeAssetUrl = asset && isSafeDownloadUrl(asset.url) ? asset.url : undefined
+  const safeReleaseUrl =
+    release && isSafeReleaseUrl(release.htmlUrl) ? release.htmlUrl : RELEASES_URL
 
-  if (!release || !asset) {
+  if (!release || !asset || !safeAssetUrl) {
     return (
       <a
-        href={release?.htmlUrl || RELEASES_URL}
+        href={safeReleaseUrl}
+        rel="noopener noreferrer"
         className={buttonClass({ size: compact ? 'md' : 'lg' })}
       >
         <AppleIcon />
@@ -33,7 +42,8 @@ export function DownloadButton({ release, compact = false }: DownloadButtonProps
 
   return (
     <a
-      href={asset.url}
+      href={safeAssetUrl}
+      rel="noopener noreferrer"
       className={buttonClass({
         size: compact ? 'md' : 'lg',
         className: compact ? undefined : 'py-2.5',

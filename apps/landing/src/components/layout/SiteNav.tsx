@@ -61,6 +61,7 @@ const TRIGGER =
   'inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-white/80 transition hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orbit-focus'
 
 const CLOSE_DELAY_MS = 140
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
 function NewBadge() {
   return (
@@ -118,7 +119,7 @@ function usePanelPosition(anchor: RefObject<HTMLElement | null>, open: boolean) 
     offset: number
     center: number
   } | null>(null)
-  useLayoutEffect(() => {
+  useIsoLayoutEffect(() => {
     if (!open) return
     const measure = () => {
       const element = anchor.current
@@ -142,12 +143,14 @@ function DesktopGroup({
   group,
   open,
   active,
+  mounted,
   onOpen,
   onClose,
 }: {
   group: NavGroup
   open: boolean
   active: boolean
+  mounted: boolean
   onOpen: (id: string) => void
   onClose: () => void
 }) {
@@ -200,7 +203,7 @@ function DesktopGroup({
           )}
         />
       </button>
-      {typeof document !== 'undefined' &&
+      {mounted &&
         createPortal(
           <AnimatePresence>
             {open && position && (
@@ -241,11 +244,16 @@ function DesktopGroup({
  * GitHub, and Download. Below `md` a menu button shows every link. */
 export function SiteNav() {
   const pathname = usePathname() ?? '/'
+  const [mounted, setMounted] = useState(false)
   const [openGroup, setOpenGroup] = useState<string | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
   const closeTimer = useRef<number | null>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const menuPosition = usePanelPosition(menuButtonRef, mobileOpen)
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
 
   const cancelClose = () => {
     if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
@@ -276,6 +284,7 @@ export function SiteNav() {
             group={group}
             open={openGroup === group.id}
             active={groupIsActive(group, pathname)}
+            mounted={mounted}
             onOpen={open}
             onClose={close}
           />
@@ -312,7 +321,7 @@ export function SiteNav() {
           )}
         </button>
       </div>
-      {typeof document !== 'undefined' &&
+      {mounted &&
         createPortal(
           <AnimatePresence>
             {mobileOpen && menuPosition && (

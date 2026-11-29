@@ -4,7 +4,7 @@
 // published, shared with the Orbit app (apps/desktop/src/components/ui/3d-globe.tsx). Orbit additions, all optional with defaults that keep the
 // original behaviour: `segments`, `lightColor`, `fillLightColor` and
 // `cameraElevation` in the config, and the `viewOffset` prop.
-import React, { useRef, useMemo, useState, useCallback, Suspense } from 'react'
+import { useRef, useMemo, useState, useCallback, useEffect, Suspense } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, Html, useTexture } from '@react-three/drei'
 import * as THREE from 'three'
@@ -100,6 +100,8 @@ interface Globe3DProps {
   onMarkerHover?: (marker: GlobeMarker | null) => void
   /** Orbit: draw only this window of a larger virtual frame */
   viewOffset?: GlobeViewOffset
+  /** Orbit: pause the R3F render loop when the globe is scrolled offscreen */
+  frameloop?: 'always' | 'demand' | 'never'
   /** Orbit: called once, after the textured globe has drawn its first frame */
   onReady?: () => void
 }
@@ -320,6 +322,18 @@ function RotatingGlobe({
     return new THREE.SphereGeometry(config.radius * 1.002, 32, 16)
   }, [config.radius])
 
+  useEffect(() => {
+    return () => {
+      geometry.dispose()
+    }
+  }, [geometry])
+
+  useEffect(() => {
+    return () => {
+      wireframeGeometry.dispose()
+    }
+  }, [wireframeGeometry])
+
   return (
     <group ref={groupRef}>
       {/* Main globe mesh with Earth texture */}
@@ -409,6 +423,12 @@ function Atmosphere({ radius, color, intensity, blur }: AtmosphereProps) {
     })
   }, [color, intensity, fresnelPower])
 
+  useEffect(() => {
+    return () => {
+      atmosphereMaterial.dispose()
+    }
+  }, [atmosphereMaterial])
+
   return (
     <mesh scale={[1.12, 1.12, 1.12]}>
       <sphereGeometry args={[radius, 64, 32]} />
@@ -436,30 +456,59 @@ function Scene({
   onMarkerHover,
   viewOffset,
 }: SceneProps) {
-  const { camera } = useThree()
+  const { camera, size } = useThree()
 
   // Set initial camera position (pulled back to accommodate markers)
-  React.useEffect(() => {
+  useEffect(() => {
     const distance = config.radius * 3.5
     const elevation = (config.cameraElevation * Math.PI) / 180
     camera.position.set(0, distance * Math.sin(elevation), distance * Math.cos(elevation))
     camera.lookAt(0, 0, 0)
   }, [camera, config.radius, config.cameraElevation])
 
-  // Orbit: the canvas resize resets the camera's aspect each layout, so the
-  // window into the larger frame is re-applied every frame (cheap).
-  useFrame(() => {
-    if (!viewOffset || !(camera instanceof THREE.PerspectiveCamera)) return
-    camera.aspect = viewOffset.fullWidth / viewOffset.fullHeight
+  // Orbit: re-apply the window into the larger virtual frame whenever the
+  // viewOffset or canvas size changes (R3F resets camera.aspect on resize).
+  const fullWidth = viewOffset?.fullWidth
+  const fullHeight = viewOffset?.fullHeight
+  const offsetX = viewOffset?.x
+  const offsetY = viewOffset?.y
+  const offsetWidth = viewOffset?.width
+  const offsetHeight = viewOffset?.height
+
+  useEffect(() => {
+    if (!(camera instanceof THREE.PerspectiveCamera)) return
+    if (
+      fullWidth === undefined ||
+      fullHeight === undefined ||
+      offsetX === undefined ||
+      offsetY === undefined ||
+      offsetWidth === undefined ||
+      offsetHeight === undefined
+    ) {
+      camera.clearViewOffset()
+      camera.updateProjectionMatrix()
+      return
+    }
+    camera.aspect = fullWidth / fullHeight
     camera.setViewOffset(
-      viewOffset.fullWidth,
-      viewOffset.fullHeight,
-      viewOffset.x,
-      viewOffset.y,
-      viewOffset.width,
-      viewOffset.height,
+      fullWidth,
+      fullHeight,
+      offsetX,
+      offsetY,
+      offsetWidth,
+      offsetHeight,
     )
-  })
+  }, [
+    camera,
+    size.width,
+    size.height,
+    fullWidth,
+    fullHeight,
+    offsetX,
+    offsetY,
+    offsetWidth,
+    offsetHeight,
+  ])
 
   return (
     <>
@@ -560,6 +609,7 @@ export function Globe3D({
   onMarkerClick,
   onMarkerHover,
   viewOffset,
+  frameloop = 'always',
   onReady,
 }: Globe3DProps) {
   const mergedConfig = useMemo(() => ({ ...defaultConfig, ...config }), [config])
@@ -567,6 +617,7 @@ export function Globe3D({
   return (
     <div className={cn('relative h-[500px] w-full', className)}>
       <Canvas
+        frameloop={frameloop}
         gl={{
           antialias: true,
           alpha: true,

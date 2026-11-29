@@ -14,12 +14,17 @@ function request(body: unknown, cookie = '') {
 }
 
 describe('/api/blog/[slug]', () => {
-  it('rejects unknown posts', async () => {
-    const response = await GET(
+  it('rejects unknown posts with no-store cache headers', async () => {
+    const getResponse = await GET(
       new NextRequest('http://localhost/api/blog/nope'),
       context('nope'),
     )
-    expect(response.status).toBe(404)
+    expect(getResponse.status).toBe(404)
+    expect(getResponse.headers.get('cache-control')).toBe('no-store')
+
+    const postResponse = await POST(request({ action: 'view' }), context('nope'))
+    expect(postResponse.status).toBe(404)
+    expect(postResponse.headers.get('cache-control')).toBe('no-store')
   })
 
   it('counts a view once per browser window', async () => {
@@ -60,15 +65,75 @@ describe('/api/blog/[slug]', () => {
     expect(after.stats.reactions.rocket).toBe(count - 1)
   })
 
-  it('rejects unknown actions and reactions', async () => {
-    expect((await POST(request({ action: 'delete' }), context(SLUG))).status).toBe(400)
-    expect(
-      (
-        await POST(
-          request({ action: 'react', reaction: 'evil', active: true }),
-          context(SLUG),
-        )
-      ).status,
-    ).toBe(400)
+  it('rejects unknown actions and reactions with no-store', async () => {
+    const unknownAction = await POST(request({ action: 'delete' }), context(SLUG))
+    expect(unknownAction.status).toBe(400)
+    expect(unknownAction.headers.get('cache-control')).toBe('no-store')
+
+    const badReaction = await POST(
+      request({ action: 'react', reaction: 'evil', active: true }),
+      context(SLUG),
+    )
+    expect(badReaction.status).toBe(400)
+    expect(badReaction.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it('rejects null or non-object JSON bodies with 400 and no-store', async () => {
+    const nullBody = await POST(request(null), context(SLUG))
+    expect(nullBody.status).toBe(400)
+    expect(nullBody.headers.get('cache-control')).toBe('no-store')
+
+    const arrayBody = await POST(request(['view']), context(SLUG))
+    expect(arrayBody.status).toBe(400)
+    expect(arrayBody.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it('requires application/json Content-Type on POST', async () => {
+    const wrongType = new NextRequest(`http://localhost/api/blog/${SLUG}`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'view' }),
+      headers: { 'Content-Type': 'text/plain' },
+    })
+    const response = await POST(wrongType, context(SLUG))
+    expect(response.status).toBe(415)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it('rejects cross-site POST requests via Sec-Fetch-Site or mismatched Origin', async () => {
+    const crossSiteHeader = new NextRequest(`http://localhost/api/blog/${SLUG}`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'view' }),
+      headers: {
+        'Content-Type': 'application/json',
+        'Sec-Fetch-Site': 'cross-site',
+      },
+    })
+    const crossSiteRes = await POST(crossSiteHeader, context(SLUG))
+    expect(crossSiteRes.status).toBe(403)
+    expect(crossSiteRes.headers.get('cache-control')).toBe('no-store')
+
+    const badOrigin = new NextRequest(`http://localhost/api/blog/${SLUG}`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'view' }),
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://evil.example',
+      },
+    })
+    const badOriginRes = await POST(badOrigin, context(SLUG))
+    expect(badOriginRes.status).toBe(403)
+    expect(badOriginRes.headers.get('cache-control')).toBe('no-store')
+
+    const sameOrigin = new NextRequest(`http://localhost/api/blog/${SLUG}`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'view' }),
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'http://localhost',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    })
+    const sameOriginRes = await POST(sameOrigin, context(SLUG))
+    expect(sameOriginRes.status).toBe(200)
   })
 })

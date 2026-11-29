@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { formatReleaseDate } from '@/lib/format'
-import { latestStable, type Release } from '@/lib/releases'
+import { isSafeReleaseUrl, latestStable, type Release } from '@/lib/releases'
 import { DownloadButton } from './DownloadButton'
 import { GlassPanel } from '@/components/ui/glass-panel'
 import { ReleaseAssets } from './ReleaseAssets'
@@ -61,9 +61,13 @@ export function ReleaseView({ releases, release }: ReleaseViewProps) {
             Release notes
           </h2>
           <ReleaseNotes markdown={release.notes} />
-          {release.htmlUrl && (
+          {isSafeReleaseUrl(release.htmlUrl) && (
             <p className="mt-6 text-sm">
-              <a href={release.htmlUrl} className="text-orbit-accent hover:underline">
+              <a
+                href={release.htmlUrl}
+                rel="noopener noreferrer"
+                className="text-orbit-accent hover:underline"
+              >
                 View this release on GitHub
               </a>
             </p>

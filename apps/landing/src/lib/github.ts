@@ -3,6 +3,7 @@ import { latestStable, parseReleases, type Release } from './releases'
 import { GITHUB_REPO, GITHUB_URL } from './site'
 
 const RELEASES_REVALIDATE_SECONDS = 120
+const FETCH_TIMEOUT_MS = 5000
 
 const RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=100`
 
@@ -22,6 +23,7 @@ export async function fetchReleases(): Promise<Release[] | null> {
     const response = await fetch(RELEASES_API, {
       headers: requestHeaders(),
       next: { revalidate: RELEASES_REVALIDATE_SECONDS },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     })
     if (!response.ok) return null
     return parseReleases(await response.json())
@@ -56,6 +58,7 @@ interface ComparePayload {
 }
 
 const SAFE_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+const SAFE_SHA = /^[0-9a-f]{7,40}$/i
 
 /** Commits and diff size between two release tags; `null` when a tag is
  * missing or GitHub is unreachable. Only GitHub URLs are kept. */
@@ -67,7 +70,11 @@ export async function fetchReleaseComparison(
   try {
     const response = await fetch(
       `https://api.github.com/repos/${GITHUB_REPO}/compare/${fromTag}...${toTag}`,
-      { headers: requestHeaders(), next: { revalidate: COMPARE_REVALIDATE_SECONDS } },
+      {
+        headers: requestHeaders(),
+        next: { revalidate: COMPARE_REVALIDATE_SECONDS },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      },
     )
     if (!response.ok) return null
     const payload = (await response.json()) as ComparePayload
@@ -76,7 +83,7 @@ export async function fetchReleaseComparison(
     for (const item of payload.commits ?? []) {
       const message = typeof item.commit?.message === 'string' ? item.commit.message : ''
       const sha = typeof item.sha === 'string' ? item.sha : ''
-      if (!sha || !message) continue
+      if (!SAFE_SHA.test(sha) || !message) continue
       const parsed = parseCommitMessage(message)
       if (parsed.pr) pullRequests.add(parsed.pr)
       if (isMergeCommit(message)) continue

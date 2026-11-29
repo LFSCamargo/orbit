@@ -85,9 +85,13 @@ async function netlifyStore(): Promise<StatsStore | null> {
       },
     })
   } catch (error) {
-    // Not running on Netlify: no Blobs environment.
-    if (process.env.NETLIFY)
+    // On Netlify a transient Blobs init error must not permanently pin an
+    // in-memory fallback; propagate so defaultStore() clears its cache and retries.
+    if (process.env.NETLIFY) {
       console.error('Blog stats: Netlify Blobs is unavailable:', error)
+      throw error
+    }
+    // Not running on Netlify: no Blobs environment.
     return null
   }
 }
@@ -97,7 +101,17 @@ const globalStats = globalThis as typeof globalThis & {
 }
 
 function defaultStore(): Promise<StatsStore> {
-  globalStats.orbitStatsStore ??= netlifyStore().then((store) => store ?? memoryStore())
+  if (!globalStats.orbitStatsStore) {
+    const pending = netlifyStore()
+      .then((store) => store ?? memoryStore())
+      .catch((error: unknown) => {
+        if (globalStats.orbitStatsStore === pending) {
+          globalStats.orbitStatsStore = undefined
+        }
+        throw error
+      })
+    globalStats.orbitStatsStore = pending
+  }
   return globalStats.orbitStatsStore
 }
 

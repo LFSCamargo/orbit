@@ -3,7 +3,7 @@ import { BlogList } from '@/components/blog/BlogList'
 import { PageHero } from '@/components/layout/PageHero'
 import { NewspaperIcon, RssIcon } from '@/components/ui/icons'
 import { POSTS } from '@/content/blog/posts'
-import { pageMetadata } from '@/lib/seo'
+import { canonicalUrl, pageMetadata } from '@/lib/seo'
 
 export const metadata: Metadata = {
   ...pageMetadata({
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
     path: '/blog',
   }),
   alternates: {
-    canonical: '/blog',
+    canonical: canonicalUrl('/blog'),
     types: { 'application/rss+xml': [{ url: '/blog/rss.xml', title: 'Orbit Blog' }] },
   },
 }

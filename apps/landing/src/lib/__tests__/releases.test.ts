@@ -90,14 +90,32 @@ describe('parseReleases', () => {
     expect(releases.map((r) => r.version)).toEqual(['0.1.0'])
   })
 
-  it('drops assets that do not download from github.com', () => {
+  it('drops assets that do not download from the Orbit GitHub repository', () => {
     const [release] = parseReleases([
       githubRelease('0.3.0', {
         assets: [
           {
-            name: 'Orbit.dmg',
+            name: 'Orbit-evil-host.dmg',
             size: 1,
             browser_download_url: 'https://evil.example/x.dmg',
+          },
+          {
+            name: 'Orbit-other-repo.dmg',
+            size: 1,
+            browser_download_url:
+              'https://github.com/evil/repo/releases/download/v0.3.0/Orbit-0.3.0-aarch64.dmg',
+          },
+          {
+            name: 'Orbit-creds.dmg',
+            size: 1,
+            browser_download_url:
+              'https://user:pass@github.com/LFSCamargo/orbit/releases/download/v0.3.0/Orbit-0.3.0-aarch64.dmg',
+          },
+          {
+            name: 'Orbit-traversal.dmg',
+            size: 1,
+            browser_download_url:
+              'https://github.com/LFSCamargo/orbit/releases/download/../../../evil/repo/Orbit.dmg',
           },
           {
             name: 'Orbit-0.3.0-aarch64.dmg',
@@ -109,6 +127,27 @@ describe('parseReleases', () => {
       }),
     ])
     expect(release.assets.map((a) => a.name)).toEqual(['Orbit-0.3.0-aarch64.dmg'])
+  })
+
+  it('rejects untrusted or non-Orbit html_url values', () => {
+    const releases = parseReleases([
+      githubRelease('0.5.0', { html_url: 'javascript:alert(1)' }),
+      githubRelease('0.4.0', {
+        html_url: 'https://github.com/evil/repo/releases/tag/v0.4.0',
+      }),
+      githubRelease('0.3.0', {
+        html_url: 'https://user:pass@github.com/LFSCamargo/orbit/releases/tag/v0.3.0',
+      }),
+      githubRelease('0.2.0', {
+        html_url: 'https://github.com/LFSCamargo/orbit/releases/tag/v0.2.0',
+      }),
+    ])
+    expect(releases.map((r) => [r.version, r.htmlUrl])).toEqual([
+      ['0.5.0', ''],
+      ['0.4.0', ''],
+      ['0.3.0', ''],
+      ['0.2.0', 'https://github.com/LFSCamargo/orbit/releases/tag/v0.2.0'],
+    ])
   })
 
   it('ignores Orbit Wine releases, which share the repository', () => {

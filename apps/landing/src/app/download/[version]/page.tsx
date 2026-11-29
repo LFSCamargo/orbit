@@ -18,6 +18,7 @@ export async function generateStaticParams() {
 
 export async function generateMetadata({ params }: VersionPageProps): Promise<Metadata> {
   const { version } = await params
+  if (!isValidVersion(version)) return {}
   return pageMetadata({
     title: `Download Orbit ${version}`,
     description: `Download Orbit ${version} for your Mac and read its release notes.`,

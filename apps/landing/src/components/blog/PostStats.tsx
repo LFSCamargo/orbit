@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -50,26 +51,53 @@ export function PostStatsProvider({
 }) {
   const [stats, setStats] = useState<PostStats | null>(null)
   const [mine, setMine] = useState<Reaction[]>([])
+  const mountedRef = useRef(true)
+  const slugRef = useRef(slug)
+  const requestSeqRef = useRef(0)
+  const mineRef = useRef<Reaction[]>([])
+  const confirmedRef = useRef<Payload | null>(null)
 
   useEffect(() => {
-    let active = true
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    slugRef.current = slug
+    confirmedRef.current = null
+    mineRef.current = []
+    setStats(null)
+    setMine([])
+    const seq = ++requestSeqRef.current
     post(slug, { action: 'view' }).then((payload) => {
-      if (!active || !payload) return
+      if (
+        !mountedRef.current ||
+        slugRef.current !== slug ||
+        requestSeqRef.current !== seq
+      )
+        return
+      if (!payload) return
+      confirmedRef.current = payload
+      mineRef.current = payload.mine
       setStats(payload.stats)
       setMine(payload.mine)
     })
-    return () => {
-      active = false
-    }
   }, [slug])
 
   const toggle = useCallback(
     (reaction: Reaction) => {
-      const active = !mine.includes(reaction)
-      // Optimistic: the server answers with the real totals.
-      setMine((current) =>
-        active ? [...current, reaction] : current.filter((item) => item !== reaction),
-      )
+      const seq = ++requestSeqRef.current
+      const currentMine = mineRef.current
+      const active = !currentMine.includes(reaction)
+      const nextMine = active
+        ? [...currentMine, reaction]
+        : currentMine.filter((item) => item !== reaction)
+      mineRef.current = nextMine
+
+      // Optimistic: rolled back to the last confirmed server state on failure.
+      setMine(nextMine)
       setStats((current) =>
         current
           ? {
@@ -82,12 +110,26 @@ export function PostStatsProvider({
           : current,
       )
       post(slug, { action: 'react', reaction, active }).then((payload) => {
-        if (!payload) return
-        setStats(payload.stats)
-        setMine(payload.mine)
+        if (
+          !mountedRef.current ||
+          slugRef.current !== slug ||
+          requestSeqRef.current !== seq
+        )
+          return
+        if (payload) {
+          confirmedRef.current = payload
+          mineRef.current = payload.mine
+          setStats(payload.stats)
+          setMine(payload.mine)
+          return
+        }
+        const rollback = confirmedRef.current
+        mineRef.current = rollback?.mine ?? []
+        setStats(rollback?.stats ?? null)
+        setMine(rollback?.mine ?? [])
       })
     },
-    [mine, slug],
+    [slug],
   )
 
   const value = useMemo(() => ({ stats, mine, toggle }), [stats, mine, toggle])

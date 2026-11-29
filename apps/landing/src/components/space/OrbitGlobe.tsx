@@ -18,7 +18,7 @@ const ORBIT_GLOBE: Globe3DConfig = {
   fillLightColor: '#ff5a2a',
   cameraElevation: -340,
   atmosphereColor: '#ffffff',
-  segments: 256,
+  segments: 96,
   autoRotateSpeed: 1.5,
 }
 
@@ -27,18 +27,22 @@ const ORBIT_GLOBE: Globe3DConfig = {
 export default function OrbitGlobe({
   width,
   height,
+  frameloop = 'always',
   onReady,
 }: {
   width: number
   height: number
+  frameloop?: 'always' | 'never'
   onReady: () => void
 }) {
   const config = useMemo(() => ORBIT_GLOBE, [])
+  const viewOffset = useMemo(() => globeViewOffset(width, height), [width, height])
   return (
     <Globe3D
       className="pointer-events-none !absolute inset-0 h-full"
       config={config}
-      viewOffset={globeViewOffset(width, height)}
+      viewOffset={viewOffset}
+      frameloop={frameloop}
       onReady={onReady}
     />
   )

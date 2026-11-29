@@ -63,4 +63,48 @@ describe('blog stats', () => {
     await expect(setReaction('post', 'like', true, failing)).rejects.toThrow('offline')
     expect(writes).toEqual([])
   })
+
+  it('retries Netlify Blobs initialization after a transient cold-start error', async () => {
+    const previousNetlify = process.env.NETLIFY
+    const globalStats = globalThis as typeof globalThis & { orbitStatsStore?: unknown }
+    const previousStore = globalStats.orbitStatsStore
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let attempts = 0
+
+    try {
+      process.env.NETLIFY = 'true'
+      delete globalStats.orbitStatsStore
+      vi.resetModules()
+      vi.doMock('@netlify/blobs', () => ({
+        getStore: () => {
+          attempts += 1
+          if (attempts === 1) throw new Error('transient blobs failure')
+          return {
+            get: async () => ({
+              views: 7,
+              reactions: { like: 1, love: 0, rocket: 0, game: 0 },
+            }),
+            setJSON: async () => undefined,
+          }
+        },
+      }))
+
+      const freshStats = await import('../stats')
+      await expect(freshStats.recordView('post')).rejects.toThrow(
+        'transient blobs failure',
+      )
+      expect(globalStats.orbitStatsStore).toBeUndefined()
+
+      const recovered = await freshStats.readStats('post')
+      expect(recovered.views).toBe(7)
+      expect(attempts).toBe(2)
+    } finally {
+      vi.doUnmock('@netlify/blobs')
+      vi.resetModules()
+      errors.mockRestore()
+      if (previousNetlify === undefined) delete process.env.NETLIFY
+      else process.env.NETLIFY = previousNetlify
+      globalStats.orbitStatsStore = previousStore
+    }
+  })
 })

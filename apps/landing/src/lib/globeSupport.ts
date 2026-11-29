@@ -28,10 +28,15 @@ export function readGlobeSupport() {
     const canvas = document.createElement('canvas')
     const gl = (canvas.getContext('webgl2') ??
       canvas.getContext('webgl')) as WebGLRenderingContext | null
-    const info = gl?.getExtension('WEBGL_debug_renderer_info')
-    const renderer =
-      gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : ''
-    webgl = Boolean(gl) && !isSoftwareRenderer(renderer)
+    if (gl) {
+      try {
+        const info = gl.getExtension('WEBGL_debug_renderer_info')
+        const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : ''
+        webgl = !isSoftwareRenderer(renderer)
+      } finally {
+        gl.getExtension('WEBGL_lose_context')?.loseContext()
+      }
+    }
   } catch {
     webgl = false
   }
