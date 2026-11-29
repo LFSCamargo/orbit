@@ -41,10 +41,21 @@
         z-index: 2147483001;
         animation: orbit-iris 1700ms cubic-bezier(0.7, 0, 0.3, 1) 200ms both;
       }
+      /* Keep the iris in viewport coordinates while Home zooms behind it. */
+      .orbit-entering #root > [data-app-layer] {
+        animation: orbit-home-zoom 1700ms cubic-bezier(0.7, 0, 0.3, 1) 200ms both;
+      }
+      @keyframes orbit-home-zoom {
+        from {
+          transform: scale(1.08);
+        }
+        to {
+          transform: none;
+        }
+      }
       @keyframes orbit-iris {
         from {
           clip-path: circle(0 at 50% 46%);
-          transform: scale(1.08);
           filter: blur(14px) brightness(1.5);
         }
         60% {
@@ -52,7 +63,6 @@
         }
         to {
           clip-path: circle(80vmax at 50% 46%);
-          transform: none;
           filter: none;
         }
       }
@@ -159,6 +169,7 @@
         content: '';
         position: absolute;
         top: 50%;
+        left: 50%;
         width: 170px;
         height: 2px;
         border-radius: 2px;
@@ -173,13 +184,14 @@
       @keyframes splash-meteor {
         0% {
           transform: rotate(215deg) translateX(0);
-          opacity: 1;
+          opacity: 0;
         }
+        22%,
         70% {
           opacity: 1;
         }
         100% {
-          transform: rotate(215deg) translateX(-1500px);
+          transform: rotate(215deg) translateX(calc(-1 * max(900px, 85vmax)));
           opacity: 0;
         }
       }
@@ -377,6 +389,9 @@
         .orbit-entering #root {
           animation: splash-fade-in 300ms ease both;
         }
+        .orbit-entering #root > [data-app-layer] {
+          animation: none;
+        }
         html.orbit-entering::after {
           display: none;
         }
@@ -484,7 +499,7 @@
           var duration = 2.5 + random() * 2.5
           html +=
             '<span class="splash-meteor" style="left:' +
-            ((m / 18) * 130 + random() * 6).toFixed(2) +
+            (-28 + (m / 18) * 100 + random() * 6).toFixed(2) +
             '%;top:' +
             (-10 + random() * 35).toFixed(2) +
             '%;--delay:' +

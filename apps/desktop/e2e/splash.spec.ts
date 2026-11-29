@@ -1,5 +1,66 @@
 import { chromium, expect, test } from '@playwright/test'
 
+test('meteors fade in and out when their flight loops', async ({ page }) => {
+  await page.route(/\/assets\/index-[^/]+\.js$/, (route) => route.abort())
+  await page.goto('/')
+  const opacity = await page
+    .locator('.splash-meteor')
+    .first()
+    .evaluate((meteor) => {
+      const animation = meteor.getAnimations()[0]!
+      const { delay, duration } = animation.effect!.getComputedTiming()
+      animation.pause()
+      return [0.01, 0.25, 0.99].map((progress) => {
+        animation.currentTime = delay + Number(duration) * (1 + progress)
+        return Number(getComputedStyle(meteor).opacity)
+      })
+    })
+  expect(opacity[0]).toBeLessThan(0.05)
+  expect(opacity[1]).toBeGreaterThan(0.9)
+  expect(opacity[2]).toBeLessThan(0.05)
+})
+
+test('the fire ring stays centered on the Home iris throughout the splash exit', async ({
+  page,
+}) => {
+  await page.route(/\/assets\/index-[^/]+\.js$/, (route) => route.abort())
+  await page.goto('/')
+  const geometry = await page.evaluate(() => {
+    const html = document.documentElement
+    const root = document.getElementById('root')!
+    html.classList.replace('orbit-booting', 'orbit-entering')
+    // Give the root the same viewport-sized area it has when Home is mounted.
+    root.style.height = '100vh'
+    const animations = html
+      .getAnimations({ subtree: true })
+      .filter(
+        (animation): animation is CSSAnimation =>
+          animation instanceof CSSAnimation &&
+          ['orbit-iris', 'orbit-ring'].includes(animation.animationName),
+      )
+    for (const animation of animations) animation.pause()
+    return [500, 750, 1000, 1250].map((time) => {
+      for (const animation of animations) animation.currentTime = time
+      const clip = getComputedStyle(root).clipPath
+      const radius = Number(clip.match(/^circle\(([\d.]+)px/)?.[1])
+      const box = root.getBoundingClientRect()
+      const ring = getComputedStyle(html, '::after')
+      return {
+        radius,
+        radiusError: Math.abs(
+          (radius * box.width) / root.offsetWidth - parseFloat(ring.width) / 2,
+        ),
+        centerError: Math.abs(box.top + box.height * 0.46 - parseFloat(ring.top)),
+      }
+    })
+  })
+  for (const { radius, radiusError, centerError } of geometry) {
+    expect(radius).toBeGreaterThan(0)
+    expect(radiusError).toBeLessThan(1)
+    expect(centerError).toBeLessThan(1)
+  }
+})
+
 test('the splash shows the logo over the planet, with meteors and sparkles, then zooms into Orbit', async ({
   page,
 }) => {
