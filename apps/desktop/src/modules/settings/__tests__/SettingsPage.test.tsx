@@ -83,6 +83,20 @@ describe('SettingsPage tabs', () => {
     expect(useUiStore.getState().settingsTab).toBe('themes')
   })
 
+  it('keeps Xbox Cloud Gaming in its own Xbox tab, not in General', () => {
+    render(<SettingsPage />)
+    expect(screen.queryByText('Xbox settings view')).not.toBeInTheDocument()
+
+    const xbox = screen.getByRole('button', { name: 'Xbox' })
+    fireEvent.click(xbox)
+
+    expect(xbox).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('heading', { name: 'Xbox' })).toBeInTheDocument()
+    expect(screen.getByText('Xbox settings view')).toBeInTheDocument()
+    expect(screen.queryByText('API settings view')).not.toBeInTheDocument()
+    expect(useUiStore.getState().settingsTab).toBe('xbox')
+  })
+
   it('restores the active tab after leaving and reopening settings', () => {
     useUiStore.setState({ settingsTab: 'themes' })
     const { unmount } = render(<SettingsPage />)

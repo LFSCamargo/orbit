@@ -50,6 +50,9 @@ test('Game Pass titles live in All games; Add or Play puts them in Installed', a
 test('Xbox sign-in shows a code for microsoft.com/link', async ({ page }) => {
   await page.goto('/')
   await page.locator('[data-focus-id="macos-nav-settings"]').click()
+  await page.locator('[data-focus-id="settings-tab-general"]').click()
+  await expect(page.locator('[data-focus-id="settings-xbox-sign-in"]')).toHaveCount(0)
+  await page.locator('[data-focus-id="settings-tab-xbox"]').click()
   await page.locator('[data-focus-id="settings-xbox-sign-in"]').click()
   await expect(page.getByLabel('Sign-in code')).toHaveText('ORBIT123')
   await expect(page.getByText(/Signed in as Orbit Player/)).toBeVisible()

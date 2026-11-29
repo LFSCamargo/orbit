@@ -108,7 +108,7 @@ test('Settings can replay onboarding', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('[data-focus-id="macos-play"]')).toBeVisible()
   await page.locator('[data-focus-id="macos-nav-settings"]').click()
-  await expect(page.getByRole('heading', { name: 'Xbox Cloud Gaming' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Show onboarding' })).toBeVisible()
   await expect(page.locator('#orbit-splash')).toBeHidden()
   await page.getByRole('button', { name: 'Show onboarding' }).click()
   await expect(heading(page, 'Welcome to Orbit')).toBeVisible()
