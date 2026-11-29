@@ -11,6 +11,7 @@ import { useDownloadQueue } from '@/hooks/useDownloadQueue'
 import { useSteamWindows } from '@/hooks/useSteamWindows'
 import { useUiStore } from '@/stores/ui.store'
 import { selectActive, selectCompleted, useDownloadStore } from '@/lib/downloadProgress'
+import { entryHasMacBuild, installedSteamPlatforms } from '@/lib/libraryEntries'
 import {
   listLibraryEntries,
   enqueueSteamDownload,
@@ -136,8 +137,9 @@ export function SteamActivitySidebar({ onClose }: { onClose: () => void }) {
                       aria-label="Retry download"
                       className={ICON_BUTTON}
                       onClick={() => {
+                        const platform = useDownloadStore.getState().platforms[key]
                         clear(key)
-                        void enqueueSteamDownload(appId)
+                        void enqueueSteamDownload(appId, undefined, platform)
                       }}
                     >
                       <RotateCw size={14} />
@@ -232,7 +234,12 @@ export function SteamActivitySidebar({ onClose }: { onClose: () => void }) {
                             setInstalling({
                               appId,
                               title: entry.game.title,
-                              native: entry.game.platform === 'macos',
+                              hasMacBuild: entryHasMacBuild(entry),
+                              installedPlatforms: installedSteamPlatforms(entry),
+                              macInstallSizeBytes: entry.macInstallSizeBytes,
+                              windowsInstallSizeBytes: entry.windowsInstallSizeBytes,
+                              macSteamInstalled: status.data?.macSteamInstalled,
+                              windowsSignedIn: connected,
                             })
                         : undefined
                     }

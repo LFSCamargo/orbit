@@ -120,6 +120,8 @@ pub struct SteamWindowsStatus {
     pub owned_count: usize,
     /// A refresh token games can log on with. The account name alone is not enough.
     pub session_ready: bool,
+    /// True when Valve's Steam for Mac app is installed locally.
+    pub mac_steam_installed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

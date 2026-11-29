@@ -42,6 +42,7 @@ pub fn status(repo: &GameRepository) -> Result<SteamWindowsStatus, String> {
         session_ready: crate::modules::clients::adapters::steam::native::session::has_saved(
             &session_dir(&app_data_dir()),
         ),
+        mac_steam_installed: crate::modules::clients::adapters::steam::mac::client::installed(),
     })
 }
 

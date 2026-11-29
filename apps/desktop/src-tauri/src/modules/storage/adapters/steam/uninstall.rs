@@ -471,6 +471,9 @@ mod tests {
             ],
             preferred_installation_id: None,
             run_info: None,
+            has_mac_build: false,
+            mac_install_size_bytes: None,
+            windows_install_size_bytes: None,
         };
         add_entry_installs(&mut plan, &[entry], &session, "883710");
         assert!(plan.finds_game_files());

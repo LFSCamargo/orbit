@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::models::GamePlatform;
 use crate::modules::clients::adapters::steam::common::install::valid_app_id;
 use crate::modules::clients::adapters::steam::windows as steam_windows;
 use crate::modules::library::adapters::steam::catalog as steam_catalog;
@@ -27,6 +28,7 @@ fn queue_item(
     repo: &crate::database::GameRepository,
     app_id: &str,
     repair: bool,
+    platform: Option<GamePlatform>,
 ) -> Result<QueuedDownload, String> {
     let title = crate::modules::library::adapters::steam::windows_library::stored_entries(repo)?
         .into_iter()
@@ -40,6 +42,7 @@ fn queue_item(
         title,
         paused: false,
         repair,
+        platform,
     })
 }
 
@@ -49,6 +52,7 @@ impl GameInstaller for SteamInstaller {
         app: &AppHandle,
         app_id: &str,
         location: Option<&str>,
+        platform: Option<GamePlatform>,
     ) -> Result<(), String> {
         let state = app.state::<AppState>();
         let app_id = app_id.to_string();
@@ -58,13 +62,31 @@ impl GameInstaller for SteamInstaller {
         if !valid_app_id(&app_id) {
             return Err("Steam app id must be a number".into());
         }
-        if !download_queue::is_queued(&app_id) {
+        let native = crate::modules::storage::adapters::steam::mac_download::resolve_native(
+            &state.repo,
+            &app_id,
+            platform,
+        )?;
+        let resolved_platform = if native {
+            GamePlatform::Macos
+        } else {
+            GamePlatform::Windows
+        };
+        if !native && !download_queue::is_queued(&app_id) {
             install_locations::choose_for_download(&state.repo, &app_id, location.as_deref())?;
         }
-        download_queue::enqueue(&app, queue_item(&state.repo, &app_id, false)?)
+        download_queue::enqueue(
+            &app,
+            queue_item(&state.repo, &app_id, false, Some(resolved_platform))?,
+        )
     }
 
-    fn update(&self, app: &AppHandle, app_id: &str) -> Result<UpdateStart, String> {
+    fn update(
+        &self,
+        app: &AppHandle,
+        app_id: &str,
+        platform: Option<GamePlatform>,
+    ) -> Result<UpdateStart, String> {
         let state = app.state::<AppState>();
         let app_id = app_id.to_string();
         let app = app.clone();
@@ -75,10 +97,13 @@ impl GameInstaller for SteamInstaller {
         if state.sessions.get_active().is_some() || state.sessions.is_launching() {
             return Err("Close your game first, then repair it.".into());
         }
-        match repair::request(&state.repo, &app_id)? {
+        match repair::request(&state.repo, &app_id, platform)? {
             RepairStart::InSteam => Ok(UpdateStart::InClient),
-            RepairStart::Queued => {
-                download_queue::enqueue(&app, queue_item(&state.repo, &app_id, true)?)?;
+            RepairStart::Queued(resolved_platform) => {
+                download_queue::enqueue(
+                    &app,
+                    queue_item(&state.repo, &app_id, true, Some(resolved_platform))?,
+                )?;
                 Ok(UpdateStart::Queued)
             }
         }

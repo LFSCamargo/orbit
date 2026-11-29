@@ -18,6 +18,7 @@ use serde_json::json;
 use tauri::AppHandle;
 
 use crate::database::GameRepository;
+use crate::models::GamePlatform;
 use crate::modules::clients::adapters::steam::common::install::valid_app_id;
 use crate::modules::clients::adapters::steam::mac::client::{self as steam_mac_client, steam_root};
 use crate::modules::clients::adapters::steam::windows::DownloadOutcome;
@@ -32,6 +33,16 @@ const SILENT_START: Duration = Duration::from_secs(240);
 const DIALOG_START: Duration = Duration::from_secs(600);
 const MANIFEST_LIMIT: u64 = 256 * 1024;
 
+/// Parses the IPC `platform` argument (`"macos"`, `"windows"`, or omitted).
+pub fn parse_download_platform(value: Option<&str>) -> Result<Option<GamePlatform>, String> {
+    match value {
+        None => Ok(None),
+        Some("macos") => Ok(Some(GamePlatform::Macos)),
+        Some("windows") => Ok(Some(GamePlatform::Windows)),
+        Some(_) => Err("Download platform must be 'macos' or 'windows'.".into()),
+    }
+}
+
 /// Native when Steam for Mac is installed and the game has a macOS build.
 /// `mac_build` is the catalog's answer; `ask_store` runs only when the
 /// catalog does not know yet.
@@ -43,22 +54,72 @@ pub fn prefers_native(
     client_installed && mac_build.unwrap_or_else(ask_store)
 }
 
-/// Whether this title downloads its macOS build. Reads the saved catalog,
-/// and asks the Steam store only for a title the catalog has not classified.
-pub fn wants_native(repo: &GameRepository, app_id: &str) -> bool {
-    if !cfg!(target_os = "macos") || !valid_app_id(app_id) {
-        return false;
+/// Resolves whether a download should use Steam for Mac (`true`) or the
+/// Windows container client (`false`), honoring an explicit `requested`
+/// platform when given.
+pub fn resolve_native_with(
+    requested: Option<GamePlatform>,
+    mac_build: Option<bool>,
+    client_installed: bool,
+    ask_store: impl FnOnce() -> bool,
+) -> Result<bool, String> {
+    match requested {
+        Some(GamePlatform::Windows) => Ok(false),
+        Some(GamePlatform::Macos) => {
+            if !client_installed {
+                return Err("Install Steam for Mac to download the macOS version.".into());
+            }
+            if !mac_build.unwrap_or_else(ask_store) {
+                return Err("This game does not have a macOS build on Steam.".into());
+            }
+            Ok(true)
+        }
+        None => Ok(prefers_native(mac_build, client_installed, ask_store)),
+        Some(_) => Err("Steam downloads support macOS and Windows only.".into()),
+    }
+}
+
+/// Resolves native vs Windows download for `app_id`. An explicit
+/// `GamePlatform::Windows` always downloads the Windows build even when Steam
+/// ships a macOS build; `GamePlatform::Macos` requires Steam for Mac and a
+/// macOS build; `None` keeps the automatic native-first behavior.
+pub fn resolve_native(
+    repo: &GameRepository,
+    app_id: &str,
+    requested: Option<GamePlatform>,
+) -> Result<bool, String> {
+    if !valid_app_id(app_id) {
+        return Err("Steam app id must be a number".into());
+    }
+    if matches!(requested, Some(GamePlatform::Windows)) {
+        return Ok(false);
+    }
+    if !cfg!(target_os = "macos") {
+        return match requested {
+            Some(GamePlatform::Macos) => {
+                Err("macOS builds can only be downloaded on macOS.".into())
+            }
+            Some(_) => Err("Steam downloads support macOS and Windows only.".into()),
+            None => Ok(false),
+        };
     }
     let mac_build = crate::modules::library::adapters::steam::windows_library::stored_entries(repo)
         .ok()
         .and_then(|entries| entries.into_iter().find(|entry| entry.app_id == app_id))
         .and_then(|entry| entry.mac_build);
-    prefers_native(mac_build, steam_mac_client::installed(), || {
+    resolve_native_with(requested, mac_build, steam_mac_client::installed(), || {
         tauri::async_runtime::block_on(
             crate::modules::clients::adapters::steam::mac::handoff::has_mac_build(app_id),
         )
         .unwrap_or(false)
     })
+}
+
+/// Whether this title downloads its macOS build by default. Reads the saved
+/// catalog, and asks the Steam store only for a title the catalog has not
+/// classified.
+pub fn wants_native(repo: &GameRepository, app_id: &str) -> bool {
+    resolve_native(repo, app_id, None).unwrap_or(false)
 }
 
 fn emit_step(app: &AppHandle, key: &str, label: &str, message: &str) {
@@ -175,6 +236,33 @@ mod tests {
         assert!(!prefers_native(Some(true), false, never));
         assert!(prefers_native(None, true, || true));
         assert!(!prefers_native(None, true, || false));
+    }
+
+    #[test]
+    fn explicit_platform_overrides_native_first_and_validates_macos_requirements() {
+        let never = || panic!("store should not be queried");
+        assert_eq!(
+            resolve_native_with(Some(GamePlatform::Windows), Some(true), true, never),
+            Ok(false),
+            "explicit Windows download works even when a Mac build and Steam for Mac exist"
+        );
+        assert_eq!(
+            resolve_native_with(Some(GamePlatform::Macos), Some(true), true, never),
+            Ok(true)
+        );
+        assert!(resolve_native_with(Some(GamePlatform::Macos), Some(true), false, never).is_err());
+        assert!(resolve_native_with(Some(GamePlatform::Macos), Some(false), true, never).is_err());
+        assert!(resolve_native_with(Some(GamePlatform::Linux), Some(true), true, never).is_err());
+        assert_eq!(parse_download_platform(None), Ok(None));
+        assert_eq!(
+            parse_download_platform(Some("macos")),
+            Ok(Some(GamePlatform::Macos))
+        );
+        assert_eq!(
+            parse_download_platform(Some("windows")),
+            Ok(Some(GamePlatform::Windows))
+        );
+        assert!(parse_download_platform(Some("linux")).is_err());
     }
 
     #[test]

@@ -8,6 +8,7 @@ import {
 import { useDownloadStore } from '@/lib/downloadProgress'
 import { queuePosition, useDownloadQueue } from '@/hooks/useDownloadQueue'
 import { detailsPrimaryAction } from '@/lib/libraryActions'
+import { entryHasMacBuild, installedSteamPlatforms } from '@/lib/libraryEntries'
 import { cancelGameLaunch } from '@/lib/tauri'
 import { open } from '@/lib/dialog'
 import { useUiStore } from '@/stores/ui.store'
@@ -23,12 +24,14 @@ export function DetailsPrimaryAction({
   running,
   sessionId,
   signedIn,
+  macSteamInstalled,
 }: {
   entry: LibraryEntry
   game: Game
   running: boolean
   sessionId: string | null
   signedIn: boolean
+  macSteamInstalled?: boolean
 }) {
   const { launch, playEntry, stop, update } = useGameActions()
   const setScreen = useUiStore((state) => state.setScreen)
@@ -83,7 +86,12 @@ export function DetailsPrimaryAction({
       setInstalling({
         appId: entry.steamAppId,
         title: entry.game.title,
-        native: entry.game.platform === 'macos',
+        hasMacBuild: entryHasMacBuild(entry),
+        installedPlatforms: installedSteamPlatforms(entry),
+        macInstallSizeBytes: entry.macInstallSizeBytes,
+        windowsInstallSizeBytes: entry.windowsInstallSizeBytes,
+        macSteamInstalled,
+        windowsSignedIn: signedIn,
       })
       return
     }

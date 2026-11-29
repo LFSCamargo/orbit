@@ -3,16 +3,19 @@ import { Wrench } from 'lucide-react'
 import { Focusable } from '@/components/focus/Focusable'
 import { repairSteamGame } from '@/lib/tauri'
 import { notify } from '@/lib/toast'
+import type { SteamDownloadPlatform } from '@/types/downloads'
 
 /** Details management row: Steam verifies the files, then setup steps run again. */
 export function RepairAction({
   appId,
   title,
+  platform,
   disabled,
   order,
 }: {
   appId: string
   title: string
+  platform?: SteamDownloadPlatform
   disabled?: boolean
   order: number
 }) {
@@ -20,7 +23,7 @@ export function RepairAction({
   const repair = async () => {
     setStarting(true)
     try {
-      const where = await repairSteamGame(appId)
+      const where = await repairSteamGame(appId, platform)
       notify.success(
         where === 'steam'
           ? { title: 'Steam is checking the files', message: title }

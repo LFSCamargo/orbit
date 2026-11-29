@@ -38,6 +38,13 @@ pub struct LibraryEntry {
     pub preferred_installation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_info: Option<RunInfo>,
+    /// True when Steam ships a macOS build (so the title can be downloaded on both macOS and Windows).
+    #[serde(default)]
+    pub has_mac_build: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac_install_size_bytes: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_install_size_bytes: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -68,6 +75,11 @@ pub fn steam_id(game: &Game) -> Option<String> {
         _ => None,
     };
     id.filter(|id| valid_app_id(id)).map(str::to_string)
+}
+
+/// Deterministic installation id for a stored game row.
+pub fn installation_id(game: &Game) -> String {
+    installation(game).id
 }
 
 fn installation(game: &Game) -> Installation {
@@ -146,8 +158,12 @@ pub fn merge(games: Vec<Game>, catalog: Vec<SteamCatalogEntry>) -> Vec<LibraryEn
                 if !entry.installations.iter().any(|i| i.id == install.id) {
                     entry.installations.push(install);
                 }
+                if app_id.is_some() && game.platform == GamePlatform::Macos {
+                    entry.has_mac_build = true;
+                }
             }
             None => {
+                let has_mac_build = app_id.is_some() && game.platform == GamePlatform::Macos;
                 entries.insert(
                     id.clone(),
                     LibraryEntry {
@@ -158,6 +174,9 @@ pub fn merge(games: Vec<Game>, catalog: Vec<SteamCatalogEntry>) -> Vec<LibraryEn
                         installations: vec![install],
                         preferred_installation_id: None,
                         run_info: None,
+                        has_mac_build,
+                        mac_install_size_bytes: None,
+                        windows_install_size_bytes: None,
                     },
                 );
             }
@@ -216,6 +235,9 @@ pub fn merge(games: Vec<Game>, catalog: Vec<SteamCatalogEntry>) -> Vec<LibraryEn
                 installations: vec![],
                 preferred_installation_id: None,
                 run_info: run,
+                has_mac_build: item.mac_build == Some(true),
+                mac_install_size_bytes: item.mac_install_size_bytes,
+                windows_install_size_bytes: item.windows_install_size_bytes,
             },
         );
     }
@@ -306,6 +328,15 @@ fn overlay_catalog(entry: &mut LibraryEntry, item: &SteamCatalogEntry, run: Opti
     if steam_catalog::is_placeholder_title(&entry.game.title, &item.app_id) {
         entry.game.title = item.title.clone();
         entry.game.sort_title = item.title.to_lowercase();
+    }
+    if item.mac_build == Some(true) {
+        entry.has_mac_build = true;
+    }
+    if item.mac_install_size_bytes.is_some() {
+        entry.mac_install_size_bytes = item.mac_install_size_bytes;
+    }
+    if item.windows_install_size_bytes.is_some() {
+        entry.windows_install_size_bytes = item.windows_install_size_bytes;
     }
     if entry.run_info.is_none() {
         entry.run_info = run;
@@ -522,15 +553,35 @@ mod tests {
         let native = SteamCatalogEntry {
             mac_build: Some(true),
             install_size_bytes: Some(90_000),
+            mac_install_size_bytes: Some(90_000),
+            windows_install_size_bytes: Some(70_000),
             ..SteamCatalogEntry::from_app_id("1091500").unwrap()
         };
         let windows = SteamCatalogEntry::from_app_id("1593500").unwrap();
-        let entries = merge(vec![], vec![native, windows]);
-        let native = entries.iter().find(|e| e.id == "steam:1091500").unwrap();
-        assert_eq!(native.game.platform, GamePlatform::Macos);
-        assert_eq!(native.game.install_size_bytes, Some(90_000));
-        let windows = entries.iter().find(|e| e.id == "steam:1593500").unwrap();
-        assert_eq!(windows.game.platform, GamePlatform::Windows);
+        let entries = merge(vec![], vec![native.clone(), windows]);
+        let native_entry = entries.iter().find(|e| e.id == "steam:1091500").unwrap();
+        assert_eq!(native_entry.game.platform, GamePlatform::Macos);
+        assert_eq!(native_entry.game.install_size_bytes, Some(90_000));
+        assert!(native_entry.has_mac_build);
+        assert_eq!(native_entry.mac_install_size_bytes, Some(90_000));
+        assert_eq!(native_entry.windows_install_size_bytes, Some(70_000));
+        let windows_entry = entries.iter().find(|e| e.id == "steam:1593500").unwrap();
+        assert_eq!(windows_entry.game.platform, GamePlatform::Windows);
+        assert!(!windows_entry.has_mac_build);
+
+        // An installed Windows copy still surfaces has_mac_build and both sizes
+        // so the person can also install the macOS version.
+        let installed_win = merge(
+            vec![game("win", Some("1091500"), GamePlatform::Windows)],
+            vec![native],
+        );
+        let merged_win = installed_win
+            .iter()
+            .find(|e| e.id == "steam:1091500")
+            .unwrap();
+        assert!(merged_win.has_mac_build);
+        assert_eq!(merged_win.mac_install_size_bytes, Some(90_000));
+        assert_eq!(merged_win.windows_install_size_bytes, Some(70_000));
     }
 
     #[test]
@@ -627,6 +678,9 @@ mod tests {
                 installations: Vec::new(),
                 preferred_installation_id: None,
                 run_info: None,
+                has_mac_build: false,
+                mac_install_size_bytes: None,
+                windows_install_size_bytes: None,
             }],
         )
         .unwrap();

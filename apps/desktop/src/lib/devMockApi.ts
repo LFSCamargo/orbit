@@ -170,6 +170,7 @@ function steamStatus() {
     clientCaption: steamAccount ? 'Steam is ready' : '',
     ownedCount: steamAccount ? 2 : 0,
     sessionReady: steamAccount !== null,
+    macSteamInstalled: true,
   }
 }
 

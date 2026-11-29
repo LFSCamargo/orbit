@@ -30,6 +30,7 @@ export function QueueRow({
       <div className="grid min-w-0 flex-1 gap-0.5">
         <strong className="truncate text-[13px] font-[650]">{item.title}</strong>
         <span className="text-[11px] text-white/60">
+          {item.platform ? `${item.platform === 'macos' ? 'macOS' : 'Windows'} · ` : ''}
           {item.paused ? 'Paused' : waitingForNetwork ? 'Waiting for network' : 'Waiting'}
         </span>
       </div>

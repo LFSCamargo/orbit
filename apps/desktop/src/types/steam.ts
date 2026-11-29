@@ -11,6 +11,8 @@ export interface SteamWindowsStatus {
   ownedCount: number
   /** Refresh token saved for Windows games. The account name alone cannot start them. */
   sessionReady: boolean
+  /** True when Valve's Steam for Mac app is installed locally. */
+  macSteamInstalled?: boolean
 }
 
 export interface SteamWindowsPreferences {

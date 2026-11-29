@@ -142,6 +142,12 @@ pub(super) fn merge_additive(
             } else if saved.install_size_bytes.is_none() {
                 saved.install_size_bytes = candidate.install_size_bytes;
             }
+            if candidate.mac_install_size_bytes.is_some() {
+                saved.mac_install_size_bytes = candidate.mac_install_size_bytes;
+            }
+            if candidate.windows_install_size_bytes.is_some() {
+                saved.windows_install_size_bytes = candidate.windows_install_size_bytes;
+            }
             if candidate.playtime_seconds > saved.playtime_seconds {
                 saved.playtime_seconds = candidate.playtime_seconds;
             }
@@ -192,6 +198,12 @@ pub fn merge_api_snapshot(
                     .or(entry.controller_support);
                 entry.install_size_bytes = entry.install_size_bytes.or(saved.install_size_bytes);
                 entry.mac_build = entry.mac_build.or(saved.mac_build);
+                entry.mac_install_size_bytes = entry
+                    .mac_install_size_bytes
+                    .or(saved.mac_install_size_bytes);
+                entry.windows_install_size_bytes = entry
+                    .windows_install_size_bytes
+                    .or(saved.windows_install_size_bytes);
                 entry.playtime_seconds = entry.playtime_seconds.max(saved.playtime_seconds);
                 entry.last_played_at =
                     crate::modules::clients::adapters::steam::common::playtime::later_stamp(
@@ -291,6 +303,10 @@ pub(super) fn parse_stored_item(item: Value) -> Option<SteamCatalogEntry> {
                     .filter(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).is_ok()),
                 app_type: parsed.app_type.as_deref().and_then(steam_app_types::clean),
                 mac_build: parsed.mac_build,
+                mac_install_size_bytes: parsed.mac_install_size_bytes.filter(|bytes| *bytes > 0),
+                windows_install_size_bytes: parsed
+                    .windows_install_size_bytes
+                    .filter(|bytes| *bytes > 0),
                 app_id,
             })
         }

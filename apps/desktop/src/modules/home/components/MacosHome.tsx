@@ -27,7 +27,11 @@ import {
   InstallLocationDialog,
   type InstallRequest,
 } from '@/components/game/InstallLocationDialog'
-import { selectInstallation } from '@/lib/libraryEntries'
+import {
+  entryHasMacBuild,
+  installedSteamPlatforms,
+  selectInstallation,
+} from '@/lib/libraryEntries'
 import { CarouselArtwork } from './CarouselArtwork'
 import { LiquidGlass } from '@/components/ui/liquid-glass'
 import { artworkPlaceholder, gameLogoImage, gameSquareTileImage } from '@/lib/artwork'
@@ -56,6 +60,7 @@ export interface ThemeHomeProps {
   onFavorite: (entry: LibraryEntry) => void
   showFavorites?: boolean
   steamReady?: boolean
+  macSteamInstalled?: boolean
 }
 import { SkeletonBlock } from '@/components/feedback/Skeleton'
 
@@ -74,6 +79,7 @@ export function MacosHome({
   onRetry,
   showFavorites = false,
   steamReady = true,
+  macSteamInstalled,
 }: ThemeHomeProps) {
   const details = useUiStore((s) => s.openGameDetails)
   const navigate = useUiStore((s) => s.setScreen)
@@ -90,8 +96,8 @@ export function MacosHome({
   // "Game not found". Such a game installs (Steam) or opens its details.
   const notInstalled = !running && selectInstallation(heroEntry)?.available !== true
   // A macOS build installs through Steam for Mac, without Orbit's Steam sign-in.
-  const native = heroGame.platform === 'macos'
-  const canInstall = Boolean(heroEntry.steamAppId) && (steamReady || native)
+  const hasMacBuild = entryHasMacBuild(heroEntry)
+  const canInstall = Boolean(heroEntry.steamAppId) && (steamReady || hasMacBuild)
   const [installing, setInstalling] = useState<InstallRequest | null>(null)
   const visible = useMemo(() => entries.filter((entry) => !entry.game.hidden), [entries])
   const tiles = useMemo(
@@ -197,7 +203,12 @@ export function MacosHome({
                         setInstalling({
                           appId: heroEntry.steamAppId,
                           title: heroGame.title,
-                          native,
+                          hasMacBuild,
+                          installedPlatforms: installedSteamPlatforms(heroEntry),
+                          macInstallSizeBytes: heroEntry.macInstallSizeBytes,
+                          windowsInstallSizeBytes: heroEntry.windowsInstallSizeBytes,
+                          macSteamInstalled,
+                          windowsSignedIn: steamReady,
                         })
                       else details(heroEntry.id)
                     } else if (steamBlocked) {

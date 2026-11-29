@@ -1,4 +1,8 @@
-import { isOrbitManagedDownload, selectInstallation } from './libraryEntries'
+import {
+  entryHasMacBuild,
+  isOrbitManagedDownload,
+  selectInstallation,
+} from './libraryEntries'
 import type { LibraryEntry, LibraryInstallation } from '@/types/library'
 
 type DetailsActionKind =
@@ -69,7 +73,7 @@ export function detailsPrimaryAction(input: {
   }
   if (input.entry.owned && input.entry.steamAppId) {
     // A macOS build downloads through Steam for Mac and its own login.
-    const native = input.entry.game.platform === 'macos'
+    const native = entryHasMacBuild(input.entry)
     if (!input.signedIn && !native) return { kind: 'sign-in', label: 'Sign in to Steam' }
     return { kind: 'install', label: 'Install' }
   }

@@ -211,3 +211,10 @@ it('plays a signed-in Windows install while the silent Steam client is still dow
   renderPage()
   expect(screen.getByRole('button', { name: 'Play now' })).toBeEnabled()
 })
+
+it('offers downloading the Windows build alongside an installed macOS build', () => {
+  useLibraryEntry.mockReturnValue({ data: installed, isLoading: false, error: null })
+  useUiStore.setState({ selectedGameId: 'steam:1091500' })
+  renderPage()
+  expect(screen.getByRole('button', { name: /Download Windows version/ })).toBeEnabled()
+})

@@ -13,6 +13,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::database::GameRepository;
+use crate::models::GamePlatform;
 use crate::modules::clients::adapters::steam::common::install::valid_app_id;
 use crate::modules::clients::adapters::steam::windows::DownloadOutcome;
 use crate::AppState;
@@ -33,6 +34,10 @@ pub struct QueuedDownload {
     /// Repair Installation: Steam validates the installed files.
     #[serde(default)]
     pub repair: bool,
+    /// Target build platform (`macos` or `windows`); `None` falls back to
+    /// automatic native-first selection for legacy persisted queue rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<GamePlatform>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,8 +69,12 @@ impl DownloadQueue {
         }
         if let Some(index) = self.position(&item.app_id) {
             let waiting = &mut self.pending[index];
-            let changed = waiting.paused;
+            let mut changed = waiting.paused;
             waiting.paused = false;
+            if item.platform.is_some() && waiting.platform != item.platform {
+                waiting.platform = item.platform;
+                changed = true;
+            }
             return changed;
         }
         if self.pending.len() >= QUEUE_LIMIT {
@@ -339,10 +348,20 @@ fn run_one(app: &AppHandle, item: &QueuedDownload) -> Option<DownloadOutcome> {
     // A macOS build comes from Steam for Mac, which a running Windows game
     // does not use. Orbit runs one container Steam client at a time; starting
     // the download's client would stop the one a running game needs.
-    let native = crate::modules::storage::adapters::steam::mac_download::wants_native(
+    let native = match crate::modules::storage::adapters::steam::mac_download::resolve_native(
         &state.repo,
         &item.app_id,
-    );
+        item.platform.clone(),
+    ) {
+        Ok(native) => native,
+        Err(error) => {
+            let _ = app.emit(
+                "steam-download-progress",
+                json!({ "key": key, "label": item.title, "done": true, "error": error }),
+            );
+            return None;
+        }
+    };
     let busy = state.sessions.get_active().is_some() || state.sessions.is_launching();
     let result = if busy && !native {
         Err("Close your game first. Downloads use Steam, which the game is using now.".into())
@@ -383,11 +402,17 @@ fn run_one(app: &AppHandle, item: &QueuedDownload) -> Option<DownloadOutcome> {
                     &item.app_id,
                 )
             };
-            if let Err(error) = registered {
-                eprintln!(
-                    "[orbit] could not register download {}: {error}",
-                    item.app_id
-                );
+            match registered {
+                Ok(game_id) if !item.repair => {
+                    select_installed_preference(&state.repo, &item.app_id, &game_id);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    eprintln!(
+                        "[orbit] could not register download {}: {error}",
+                        item.app_id
+                    );
+                }
             }
             crate::modules::storage::adapters::steam::upkeep::after_download(
                 app, item, true, native,
@@ -423,6 +448,26 @@ fn run_one(app: &AppHandle, item: &QueuedDownload) -> Option<DownloadOutcome> {
     }
 }
 
+/// Points `steam:<app_id>` at the newly downloaded installation so downloading
+/// Windows alongside a broken macOS build (or vice versa) makes Play launch
+/// the version the person just installed. O(1) lookup and write.
+fn select_installed_preference(repo: &GameRepository, app_id: &str, game_id: &str) {
+    let Ok(Some(game)) = repo.get_game(game_id) else {
+        return;
+    };
+    let install_id = crate::modules::library::use_cases::listing::merge::installation_id(&game);
+    let entry_id = format!("steam:{app_id}");
+    let mut saved = repo
+        .library_states()
+        .ok()
+        .and_then(|mut states| states.remove(&entry_id))
+        .unwrap_or_default();
+    saved.preferred_installation_id = Some(install_id);
+    if let Err(error) = repo.save_library_state(&entry_id, &saved) {
+        eprintln!("[orbit] could not save preferred installation for {app_id}: {error}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,6 +479,7 @@ mod tests {
             cover_url: None,
             paused: false,
             repair: false,
+            platform: None,
         }
     }
 
@@ -548,5 +594,23 @@ mod tests {
         assert_eq!(ids(&restored), ["1", "2"]);
         assert!(restored.pending.iter().all(|item| item.paused));
         assert!(restored.active.is_none());
+    }
+
+    #[test]
+    fn switching_a_waiting_titles_platform_updates_the_queue_entry() {
+        let mut queue = DownloadQueue::default();
+        let mut mac_item = item("620");
+        mac_item.platform = Some(GamePlatform::Macos);
+        assert!(queue.enqueue(mac_item));
+        assert_eq!(queue.pending[0].platform, Some(GamePlatform::Macos));
+
+        let mut win_item = item("620");
+        win_item.platform = Some(GamePlatform::Windows);
+        assert!(
+            queue.enqueue(win_item),
+            "re-enqueueing with a different platform updates the waiting row"
+        );
+        assert_eq!(queue.pending.len(), 1);
+        assert_eq!(queue.pending[0].platform, Some(GamePlatform::Windows));
     }
 }

@@ -1,3 +1,4 @@
+import type { SteamDownloadPlatform } from '@/types/downloads'
 import type { LibraryEntry, LibraryRunInfo } from '@/types/library'
 
 export function isPlaceholderDescription(value?: string | null) {
@@ -40,9 +41,47 @@ export function overlayCatalogCopy(
 }
 
 export function selectInstallation(entry: LibraryEntry) {
-  if (entry.preferredInstallationId)
-    return entry.installations.find((item) => item.id === entry.preferredInstallationId)
+  if (entry.preferredInstallationId) {
+    const preferred = entry.installations.find(
+      (item) => item.id === entry.preferredInstallationId,
+    )
+    if (preferred) return preferred
+  }
   return entry.installations.find((item) => item.available) ?? entry.installations[0]
+}
+
+/** True when Steam ships a macOS build for this entry alongside Windows. */
+export function entryHasMacBuild(entry: LibraryEntry): boolean {
+  if (entry.hasMacBuild !== undefined) return entry.hasMacBuild
+  if (entry.installations.some((item) => item.platform === 'macos')) return true
+  return entry.installations.length === 0 && entry.game.platform === 'macos'
+}
+
+/** Platforms currently installed and available on disk for this title. */
+export function installedSteamPlatforms(entry: LibraryEntry): SteamDownloadPlatform[] {
+  const platforms: SteamDownloadPlatform[] = []
+  if (entry.installations.some((item) => item.available && item.platform === 'macos')) {
+    platforms.push('macos')
+  }
+  if (entry.installations.some((item) => item.available && item.platform === 'windows')) {
+    platforms.push('windows')
+  }
+  return platforms
+}
+
+/**
+ * When one Steam platform is already installed and the other build is
+ * available to download, returns that missing platform; otherwise null.
+ */
+export function alternateDownloadPlatform(
+  entry: LibraryEntry,
+): SteamDownloadPlatform | null {
+  if (!entry.steamAppId || entry.game.provider !== 'steam') return null
+  const installed = installedSteamPlatforms(entry)
+  if (installed.length !== 1) return null
+  if (installed[0] === 'macos') return 'windows'
+  if (installed[0] === 'windows' && entryHasMacBuild(entry)) return 'macos'
+  return null
 }
 
 export function entryInstallStatus(entry: LibraryEntry) {

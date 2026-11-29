@@ -1,8 +1,11 @@
+export type SteamDownloadPlatform = 'macos' | 'windows'
+
 export interface QueuedDownload {
   appId: string
   title: string
   coverUrl: string | null
   paused: boolean
+  platform?: SteamDownloadPlatform | null
 }
 
 /** The native download queue: one active SteamCMD transfer, the rest in order. */

@@ -3,12 +3,13 @@ import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'framer-motion'
 import { clsx } from 'clsx'
-import { FolderPlus, HardDrive, Laptop, Plus, X } from 'lucide-react'
+import { FolderPlus, HardDrive, Laptop, Monitor, Plus, X } from 'lucide-react'
 import { Focusable } from '@/components/focus/Focusable'
 import { useOverlayBack } from '@/controllers/overlayStack'
 import { useModalFocus } from '@/hooks/useModalFocus'
 import { open as openPanel } from '@/lib/dialog'
 import { useDownloadStore } from '@/lib/downloadProgress'
+import { formatBytes } from '@/lib/format'
 import {
   errorText,
   initialLocation,
@@ -22,7 +23,8 @@ import {
   removeInstallLocation,
 } from '@/lib/tauri'
 import { notify } from '@/lib/toast'
-import type { InstallLocation } from '@/types/downloads'
+import { useUiStore } from '@/stores/ui.store'
+import type { InstallLocation, SteamDownloadPlatform } from '@/types/downloads'
 
 const GROUP = 'install-location'
 
@@ -32,14 +34,40 @@ export { initialLocation, spaceCaption }
 export type InstallRequest = {
   appId: string
   title: string
-  /** Steam ships a macOS build: Steam for Mac downloads it into its own library. */
+  /** Steam ships a macOS build alongside Windows. */
+  hasMacBuild?: boolean
+  /** Alias for `hasMacBuild` kept for older callers. */
   native?: boolean
+  /** Platforms already installed for this title. */
+  installedPlatforms?: SteamDownloadPlatform[]
+  /** Platform to preselect when opening the dialog. */
+  initialPlatform?: SteamDownloadPlatform
+  /** Estimated macOS build size in bytes, when known. */
+  macInstallSizeBytes?: number | null
+  /** Estimated Windows build size in bytes, when known. */
+  windowsInstallSizeBytes?: number | null
+  /** Whether Valve's Steam for Mac app is installed (defaults to true when unknown). */
+  macSteamInstalled?: boolean
+  /** Whether Orbit's Steam for Windows session is signed in (defaults to true when unknown). */
+  windowsSignedIn?: boolean
+}
+
+/** Chooses the initial build platform when opening the install sheet. O(1). */
+function initialInstallPlatform(game: InstallRequest): SteamDownloadPlatform {
+  if (game.initialPlatform) return game.initialPlatform
+  const hasMac = Boolean(game.hasMacBuild ?? game.native)
+  if (!hasMac) return 'windows'
+  const installed = new Set(game.installedPlatforms ?? [])
+  if (installed.has('macos') && !installed.has('windows')) return 'windows'
+  if (installed.has('windows') && !installed.has('macos')) return 'macos'
+  if (game.macSteamInstalled === false) return 'windows'
+  return 'macos'
 }
 
 /**
- * Asks where to install a Steam game before it joins the download queue:
- * This Mac or any folder the person adds (an external drive, for example).
- * A game with a macOS build has no folder to pick: Steam for Mac keeps it.
+ * Asks which version (macOS or Windows, when both exist) and where to install
+ * a Steam game before it joins the download queue: This Mac or any folder the
+ * person adds (an external drive, for example).
  */
 export function InstallLocationDialog({
   game,
@@ -49,12 +77,40 @@ export function InstallLocationDialog({
   onClose: () => void
 }) {
   const open = game !== null
-  const native = game?.native === true
+  const hasMacBuild = Boolean(game?.hasMacBuild ?? game?.native)
+  const installedMac = Boolean(game?.installedPlatforms?.includes('macos'))
+  const installedWindows = Boolean(game?.installedPlatforms?.includes('windows'))
+  const macSteamInstalled = game?.macSteamInstalled !== false
+  const windowsSignedIn = game?.windowsSignedIn !== false
+  const canDownloadMac = hasMacBuild && macSteamInstalled && !installedMac
+  const canDownloadWindows = !installedWindows
+
+  const dialogKey = game
+    ? `${game.appId}:${game.initialPlatform ?? ''}:${game.installedPlatforms?.join(',') ?? ''}:${game.hasMacBuild ?? game.native ?? ''}`
+    : null
+  const [pickedPlatform, setPickedPlatform] = useState<{
+    key: string
+    value: SteamDownloadPlatform
+  } | null>(null)
+  const platform: SteamDownloadPlatform =
+    dialogKey && pickedPlatform?.key === dialogKey
+      ? pickedPlatform.value
+      : game
+        ? initialInstallPlatform(game)
+        : 'windows'
+  const setPlatform = (value: SteamDownloadPlatform) => {
+    if (dialogKey) setPickedPlatform({ key: dialogKey, value })
+  }
+  const isMac = platform === 'macos'
+  const needsWindowsSignIn = !isMac && !windowsSignedIn
+
   const client = useQueryClient()
+  const setScreen = useUiStore((s) => s.setScreen)
+  const setSettingsTab = useUiStore((s) => s.setSettingsTab)
   const locations = useQuery({
     queryKey: INSTALL_LOCATIONS_KEY,
     queryFn: listInstallLocations,
-    enabled: open && !native,
+    enabled: open && !isMac && windowsSignedIn,
   })
   const [selected, setSelected] = useState('this-mac')
   const [busy, setBusy] = useState(false)
@@ -63,6 +119,7 @@ export function InstallLocationDialog({
   // Preselect once per opening; a refetch after adding a folder must not
   // undo the person's pick.
   const preselected = useRef<string | null>(null)
+
   useEffect(() => {
     if (!game) {
       preselected.current = null
@@ -75,6 +132,7 @@ export function InstallLocationDialog({
       setSelected(initialLocation(locations.data))
     }
   }, [game, locations.data])
+
   useModalFocus(open, GROUP, 'install-location-confirm')
   useOverlayBack(open, () => {
     if (!busy) onClose()
@@ -118,18 +176,52 @@ export function InstallLocationDialog({
     }
   }
 
+  const openSteamSignIn = () => {
+    onClose()
+    setSettingsTab('steam')
+    setScreen('settings')
+  }
+
   const install = () => {
     if (!game) return
+    if (needsWindowsSignIn) {
+      openSteamSignIn()
+      return
+    }
     const key = `steam:${game.appId}`
-    useDownloadStore.getState().start({ key, label: game.title })
+    useDownloadStore.getState().start({ key, label: game.title, platform })
     onClose()
-    void enqueueSteamDownload(game.appId, native ? undefined : selected)
+    void enqueueSteamDownload(game.appId, isMac ? undefined : selected, platform)
       .then(() => refresh())
       .catch((error: unknown) => useDownloadStore.getState().fail(key, errorText(error)))
   }
 
   const list = locations.data ?? []
   const choice = list.find((location) => location.id === selected)
+  const confirmDisabled =
+    busy ||
+    (isMac
+      ? !canDownloadMac
+      : !canDownloadWindows || (!needsWindowsSignIn && !choice?.available))
+
+  const macSubtitle = installedMac
+    ? 'Already installed'
+    : !macSteamInstalled
+      ? 'Requires Steam for Mac'
+      : game?.macInstallSizeBytes
+        ? `Steam for Mac · ${formatBytes(game.macInstallSizeBytes)}`
+        : 'Steam for Mac'
+
+  const windowsSubtitle = installedWindows
+    ? 'Already installed'
+    : !windowsSignedIn
+      ? 'Sign in to Steam first'
+      : game?.windowsInstallSizeBytes
+        ? `Wine / GPTK · ${formatBytes(game.windowsInstallSizeBytes)}`
+        : 'Wine / GPTK'
+
+  const showLocations = !isMac && windowsSignedIn && !installedWindows
+
   // A portal keeps the sheet full-window when opened from a transformed
   // drawer, such as the Downloads sidebar.
   return createPortal(
@@ -155,16 +247,74 @@ export function InstallLocationDialog({
             onClick={(event) => event.stopPropagation()}
           >
             <h2 className="font-display text-2xl font-semibold">Install {game.title}</h2>
-            <p className="mt-2 leading-relaxed text-orbit-muted">
-              {native
-                ? 'Steam has a macOS build of this game, so Orbit installs that one. Steam for Mac downloads it into its own library. If Steam is open, confirm the install there.'
-                : 'Choose where to keep the game’s files. Other drives work too: add a folder on one.'}
+            {hasMacBuild && (
+              <div
+                className="mt-4 grid grid-cols-2 gap-2"
+                role="radiogroup"
+                aria-label="Game version"
+              >
+                <Focusable
+                  focusId="install-platform-macos"
+                  group={GROUP}
+                  order={0}
+                  noScale
+                  role="radio"
+                  aria-checked={isMac}
+                  disabled={!canDownloadMac || busy}
+                  onClick={() => setPlatform('macos')}
+                  className={clsx(
+                    'orbit-glass-control flex min-w-0 items-center gap-3 rounded-card px-3.5 py-3 text-left disabled:opacity-45',
+                    isMac
+                      ? 'bg-orbit-accent/20 ring-2 ring-orbit-accent'
+                      : 'bg-white/[0.06]',
+                  )}
+                >
+                  <Laptop size={18} className="shrink-0 text-white/80" aria-hidden />
+                  <span className="grid min-w-0 gap-0.5">
+                    <span className="truncate text-sm font-semibold">macOS</span>
+                    <span className="truncate text-xs text-orbit-muted">
+                      {macSubtitle}
+                    </span>
+                  </span>
+                </Focusable>
+                <Focusable
+                  focusId="install-platform-windows"
+                  group={GROUP}
+                  order={1}
+                  noScale
+                  role="radio"
+                  aria-checked={!isMac}
+                  disabled={!canDownloadWindows || busy}
+                  onClick={() => setPlatform('windows')}
+                  className={clsx(
+                    'orbit-glass-control flex min-w-0 items-center gap-3 rounded-card px-3.5 py-3 text-left disabled:opacity-45',
+                    !isMac
+                      ? 'bg-orbit-accent/20 ring-2 ring-orbit-accent'
+                      : 'bg-white/[0.06]',
+                  )}
+                >
+                  <Monitor size={18} className="shrink-0 text-white/80" aria-hidden />
+                  <span className="grid min-w-0 gap-0.5">
+                    <span className="truncate text-sm font-semibold">Windows</span>
+                    <span className="truncate text-xs text-orbit-muted">
+                      {windowsSubtitle}
+                    </span>
+                  </span>
+                </Focusable>
+              </div>
+            )}
+            <p className="mt-3 leading-relaxed text-orbit-muted">
+              {isMac
+                ? 'Steam for Mac downloads the native macOS build into its own library. If Steam is open, confirm the install there. Choose Windows if the macOS build has issues on newer macOS.'
+                : needsWindowsSignIn
+                  ? 'Sign in to Steam in Settings → Steam to download and play the Windows version through Orbit’s compatibility layer.'
+                  : 'Choose where to keep the game’s files. Other drives work too: add a folder on one.'}
             </p>
             <div
-              className={clsx('mt-5 grid gap-2', native && 'hidden')}
+              className={clsx('mt-5 grid gap-2', !showLocations && 'hidden')}
               role="radiogroup"
               aria-label="Install location"
-              aria-hidden={native || undefined}
+              aria-hidden={!showLocations || undefined}
             >
               {list.map((location, index) => {
                 const checked = location.id === selected
@@ -174,7 +324,7 @@ export function InstallLocationDialog({
                     <Focusable
                       focusId={`install-location-${index}`}
                       group={GROUP}
-                      order={index}
+                      order={2 + index}
                       noScale
                       role="radio"
                       aria-checked={checked}
@@ -202,7 +352,7 @@ export function InstallLocationDialog({
                       <Focusable
                         focusId={`install-location-remove-${index}`}
                         group={GROUP}
-                        order={index}
+                        order={2 + index}
                         noScale
                         aria-label={`Remove ${location.label}`}
                         disabled={busy}
@@ -219,7 +369,7 @@ export function InstallLocationDialog({
                 <Focusable
                   focusId="install-location-add"
                   group={GROUP}
-                  order={list.length}
+                  order={2 + list.length}
                   noScale
                   disabled={busy}
                   onClick={() => void addFolder()}
@@ -231,7 +381,7 @@ export function InstallLocationDialog({
                 <Focusable
                   focusId="install-location-enter-path"
                   group={GROUP}
-                  order={list.length + 1}
+                  order={3 + list.length}
                   noScale
                   disabled={busy}
                   onClick={() => setShowPathInput((current) => !current)}
@@ -258,7 +408,7 @@ export function InstallLocationDialog({
                   <Focusable
                     focusId="install-location-create-path"
                     group={GROUP}
-                    order={list.length + 2}
+                    order={4 + list.length}
                     noScale
                     disabled={busy || !customPath.trim()}
                     onClick={() => void addPath(customPath)}
@@ -273,7 +423,7 @@ export function InstallLocationDialog({
               <Focusable
                 focusId="install-location-cancel"
                 group={GROUP}
-                order={list.length + 3}
+                order={5 + list.length}
                 disabled={busy}
                 onClick={onClose}
                 className="orbit-glass-control rounded-full bg-white/10 px-5 py-3 font-semibold"
@@ -283,12 +433,12 @@ export function InstallLocationDialog({
               <Focusable
                 focusId="install-location-confirm"
                 group={GROUP}
-                order={list.length + 4}
-                disabled={busy || (!native && !choice?.available)}
+                order={6 + list.length}
+                disabled={confirmDisabled}
                 onClick={install}
                 className="rounded-full bg-orbit-accent px-5 py-3 font-semibold text-white disabled:opacity-45"
               >
-                Install
+                {needsWindowsSignIn ? 'Sign in to Steam' : 'Install'}
               </Focusable>
             </div>
           </motion.div>

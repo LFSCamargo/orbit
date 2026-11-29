@@ -372,7 +372,7 @@ it('suggests played games that are not installed, and installs Steam ones', asyn
   const picker = await screen.findByRole('dialog', { name: 'Install Dota 2' })
   await within(picker).findByRole('radio', { name: /This Mac/ })
   fireEvent.click(within(picker).getByRole('button', { name: 'Install' }))
-  expect(enqueueSteamDownload).toHaveBeenCalledWith('570', 'this-mac')
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('570', 'this-mac', 'windows')
 })
 
 it('keeps the header and close button fixed while the sections scroll', async () => {

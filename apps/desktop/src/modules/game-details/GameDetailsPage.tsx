@@ -38,6 +38,7 @@ import { DetailsDownloadStatus } from './components/DetailsDownloadStatus'
 import { DetailsSettings } from './components/DetailsSettings'
 import { InstallationPicker } from './components/InstallationPicker'
 import { DetailsRunInfo } from './components/DetailsRunInfo'
+import { DownloadPlatformAction } from './components/DownloadPlatformAction'
 import { MetaGrid } from './components/MetaGrid'
 import { RepairAction } from './components/RepairAction'
 import { UninstallAction } from './components/UninstallAction'
@@ -185,6 +186,7 @@ export function GameDetailsPage() {
           running={running}
           sessionId={activeSession?.id ?? null}
           signedIn={steam.status.data?.sessionReady === true}
+          macSteamInstalled={steam.status.data?.macSteamInstalled}
         />
         {game.provider === 'xcloud' && (
           <CloudGameActions
@@ -399,12 +401,25 @@ export function GameDetailsPage() {
                     </span>
                   </Focusable>
                 )}
+                <DownloadPlatformAction
+                  entry={entry}
+                  signedIn={steam.status.data?.sessionReady === true}
+                  macSteamInstalled={steam.status.data?.macSteamInstalled}
+                  disabled={running}
+                  order={3}
+                />
                 {uninstallAppId && (
                   <RepairAction
                     appId={uninstallAppId}
                     title={game.title}
+                    platform={
+                      installation?.platform === 'macos' ||
+                      installation?.platform === 'windows'
+                        ? installation.platform
+                        : undefined
+                    }
                     disabled={running}
-                    order={3}
+                    order={4}
                   />
                 )}
                 {uninstallAppId && (
@@ -413,14 +428,14 @@ export function GameDetailsPage() {
                     title={game.title}
                     sizeBytes={sizes.diskBytes}
                     disabled={running}
-                    order={4}
+                    order={5}
                   />
                 )}
                 <Focusable
                   focusId="details-hide"
                   data-shape="row"
                   group="details-management"
-                  order={5}
+                  order={6}
                   noScale
                   disabled={update.isPending}
                   onClick={() =>
@@ -442,7 +457,7 @@ export function GameDetailsPage() {
                   focusId="details-delete"
                   data-shape="row"
                   group="details-management"
-                  order={6}
+                  order={7}
                   noScale
                   disabled={running || remove.isPending}
                   onClick={() => setConfirmDelete(true)}

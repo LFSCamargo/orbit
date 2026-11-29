@@ -10,15 +10,21 @@ use crate::AppState;
 /// Adds an owned Steam title to the download queue and returns at once.
 /// `location` is an id from `list_install_locations`; without one the
 /// game's current location (or the last one used) is kept.
+/// `platform` is `"macos"` or `"windows"`; without one, Orbit defaults to
+/// the macOS build when available and Steam for Mac is installed.
 /// Progress and completion arrive through `steam-download-progress`.
 #[tauri::command]
 pub async fn enqueue_steam_download(
     app: AppHandle,
     app_id: String,
     location: Option<String>,
+    platform: Option<String>,
 ) -> Result<(), String> {
+    let target = crate::modules::storage::adapters::steam::mac_download::parse_download_platform(
+        platform.as_deref(),
+    )?;
     tauri::async_runtime::spawn_blocking(move || {
-        installer(&GameProvider::Steam)?.download(&app, &app_id, location.as_deref())
+        installer(&GameProvider::Steam)?.download(&app, &app_id, location.as_deref(), target)
     })
     .await
     .map_err(|_| "Steam download failed to queue".to_string())?
@@ -29,10 +35,17 @@ pub async fn enqueue_steam_download(
 /// again. Returns `queued` (progress in the download queue) or `steam` when
 /// the open Steam for Mac window validates it instead.
 #[tauri::command]
-pub async fn repair_steam_game(app: AppHandle, app_id: String) -> Result<String, String> {
+pub async fn repair_steam_game(
+    app: AppHandle,
+    app_id: String,
+    platform: Option<String>,
+) -> Result<String, String> {
+    let target = crate::modules::storage::adapters::steam::mac_download::parse_download_platform(
+        platform.as_deref(),
+    )?;
     tauri::async_runtime::spawn_blocking(move || {
         Ok(
-            match installer(&GameProvider::Steam)?.update(&app, &app_id)? {
+            match installer(&GameProvider::Steam)?.update(&app, &app_id, target)? {
                 UpdateStart::InClient => "steam",
                 UpdateStart::Queued => "queued",
             }

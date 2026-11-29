@@ -87,10 +87,16 @@ pub struct SteamCatalogEntry {
     #[serde(default)]
     pub controller_support: Option<String>,
     /// Steam ships a macOS build (a macOS depot, or the store's
-    /// `platforms.mac`). Orbit then downloads that build, not the Windows one,
-    /// and `install_size_bytes` is the macOS size. `None` until known.
+    /// `platforms.mac`). Orbit offers both macOS and Windows downloads, and
+    /// `install_size_bytes` defaults to the macOS size when known. `None` until known.
     #[serde(default)]
     pub mac_build: Option<bool>,
+    /// Required bytes for the macOS build (macOS + shared depots), when known.
+    #[serde(default)]
+    pub mac_install_size_bytes: Option<i64>,
+    /// Required bytes for the Windows build (Windows + shared depots), when known.
+    #[serde(default)]
+    pub windows_install_size_bytes: Option<i64>,
 }
 
 impl SteamCatalogEntry {

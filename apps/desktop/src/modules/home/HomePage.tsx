@@ -33,6 +33,7 @@ export function HomePage() {
   const { playEntry, stop } = useGameActions()
   const steam = useSteamWindows()
   const steamReady = steam.status.data?.sessionReady === true
+  const macSteamInstalled = steam.status.data?.macSteamInstalled
   const { update } = useLibraryActions()
   const openAddGame = useUiStore((s) => s.openAddGame)
   const activeSession = useSessionStore((s) => s.activeSession)
@@ -93,6 +94,7 @@ export function HomePage() {
       heroEntry={heroEntry}
       activeSession={activeSession}
       steamReady={steamReady}
+      macSteamInstalled={macSteamInstalled}
       onPlay={(entry) => {
         if (isWindowsSteamPlay(entry) && !steamReady) return
         playEntry.mutate(entry)

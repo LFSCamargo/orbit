@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 
 use crate::database::GameRepository;
+use crate::models::GamePlatform;
 use crate::modules::clients::adapters::steam::common::install::valid_app_id;
 use crate::modules::storage::adapters::steam::client_download::{
     self as steam_client_download, parse_state,
@@ -20,10 +21,10 @@ const MANIFEST_LIMIT: u64 = 256 * 1024;
 const VALIDATE_FLAGS: u64 = 6;
 const FULL_VALIDATE: &str = "FullValidateAfterNextUpdate";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepairStart {
-    /// Queued as a download; the queue shows verification progress.
-    Queued,
+    /// Queued as a download for the resolved platform; the queue shows verification progress.
+    Queued(GamePlatform),
     /// Steam for Mac, open on screen, is validating the files itself.
     InSteam,
 }
@@ -76,25 +77,60 @@ fn mac_manifest(app_id: &str) -> Option<PathBuf> {
     })
 }
 
+/// Decides whether a repair targets Steam for Mac (`true`) or the Windows
+/// container (`false`). An explicit platform always wins; otherwise an
+/// existing manifest disambiguates when only one copy is installed.
+fn repair_uses_mac(
+    platform: Option<GamePlatform>,
+    has_mac_manifest: bool,
+    has_win_manifest: bool,
+    default_native: bool,
+) -> Result<bool, String> {
+    match platform {
+        Some(GamePlatform::Macos) => Ok(true),
+        Some(GamePlatform::Windows) => Ok(false),
+        Some(_) => Err("Steam repair supports macOS and Windows only.".into()),
+        None => Ok(match (has_mac_manifest, has_win_manifest) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => default_native,
+        }),
+    }
+}
+
 /// Starts a repair. The caller enqueues the title when this returns `Queued`.
-pub fn request(repo: &GameRepository, app_id: &str) -> Result<RepairStart, String> {
+pub fn request(
+    repo: &GameRepository,
+    app_id: &str,
+    platform: Option<GamePlatform>,
+) -> Result<RepairStart, String> {
     if !valid_app_id(app_id) {
         return Err("Steam app id must be a number".into());
     }
-    if crate::modules::storage::adapters::steam::mac_download::wants_native(repo, app_id) {
+    let mac_path = mac_manifest(app_id);
+    let win_path = steam_client_download::game_steamapps(app_id)
+        .ok()
+        .map(|steamapps| steamapps.join(format!("appmanifest_{app_id}.acf")));
+    let use_mac = repair_uses_mac(
+        platform,
+        mac_path.as_ref().is_some_and(|path| path.is_file()),
+        win_path.as_ref().is_some_and(|path| path.is_file()),
+        crate::modules::storage::adapters::steam::mac_download::wants_native(repo, app_id),
+    )?;
+    if use_mac {
         use crate::modules::clients::adapters::steam::mac::client;
         if client::running() && !client::running_hidden() {
             client::open_url(&format!("steam://validate/{app_id}"))?;
             return Ok(RepairStart::InSteam);
         }
-        let manifest = mac_manifest(app_id).ok_or("Orbit cannot find your home folder")?;
+        let manifest = mac_path.ok_or("Orbit cannot find your home folder")?;
         mark(&manifest)?;
-        return Ok(RepairStart::Queued);
+        return Ok(RepairStart::Queued(GamePlatform::Macos));
     }
     let manifest =
         steam_client_download::game_steamapps(app_id)?.join(format!("appmanifest_{app_id}.acf"));
     mark(&manifest)?;
-    Ok(RepairStart::Queued)
+    Ok(RepairStart::Queued(GamePlatform::Windows))
 }
 
 #[cfg(test)]
@@ -135,5 +171,20 @@ mod tests {
             .unwrap()
             .contains(FULL_VALIDATE));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn repair_platform_honors_explicit_choice_and_falls_back_to_installed_manifest() {
+        assert_eq!(
+            repair_uses_mac(Some(GamePlatform::Windows), true, true, true),
+            Ok(false)
+        );
+        assert_eq!(
+            repair_uses_mac(Some(GamePlatform::Macos), true, true, false),
+            Ok(true)
+        );
+        assert_eq!(repair_uses_mac(None, false, true, true), Ok(false));
+        assert_eq!(repair_uses_mac(None, true, false, false), Ok(true));
+        assert!(repair_uses_mac(Some(GamePlatform::Linux), true, true, true).is_err());
     }
 }

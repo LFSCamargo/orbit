@@ -272,7 +272,7 @@ async fn catalog_library(
 pub async fn download_steam_windows_game(app: AppHandle, app_id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::modules::storage::adapters::installer(&crate::models::GameProvider::Steam)?
-            .download(&app, &app_id, None)
+            .download(&app, &app_id, None, None)
     })
     .await
     .map_err(|_| "Steam download failed to start".to_string())?

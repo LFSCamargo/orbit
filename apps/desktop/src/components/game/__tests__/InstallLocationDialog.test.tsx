@@ -80,9 +80,10 @@ it('installs the game into the chosen location and tracks it at once', async () 
   await waitFor(() => expect(external).toHaveAttribute('aria-checked', 'true'))
   fireEvent.click(screen.getByRole('radio', { name: /This Mac/ }))
   fireEvent.click(screen.getByRole('button', { name: 'Install' }))
-  expect(enqueueSteamDownload).toHaveBeenCalledWith('570', 'this-mac')
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('570', 'this-mac', 'windows')
   expect(onClose).toHaveBeenCalled()
   expect(useDownloadStore.getState().tasks['steam:570']?.label).toBe('Dota 2')
+  expect(useDownloadStore.getState().platforms['steam:570']).toBe('windows')
 })
 
 it('adds a picked folder and keeps it selected after the list refreshes', async () => {
@@ -147,22 +148,122 @@ it('creates and selects a typed folder path on a new SSD', async () => {
   await waitFor(() => expect(created).toHaveAttribute('aria-checked', 'true'))
 })
 
-it('queues a macOS build for Steam for Mac without asking for a folder', async () => {
+it('queues a macOS build by default for dual-platform titles and allows switching to Windows', async () => {
   vi.mocked(enqueueSteamDownload).mockResolvedValue(undefined)
   const onClose = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
       <InstallLocationDialog
-        game={{ appId: '1091500', title: 'Cyberpunk 2077', native: true }}
+        game={{
+          appId: '1091500',
+          title: 'Cyberpunk 2077',
+          hasMacBuild: true,
+          macInstallSizeBytes: 90_000_000_000,
+          windowsInstallSizeBytes: 70_000_000_000,
+        }}
         onClose={onClose}
       />
     </QueryClientProvider>,
   )
-  expect(screen.getByText(/Steam for Mac downloads it/)).toBeInTheDocument()
-  expect(screen.queryByRole('radio')).toBeNull()
+  const macRadio = screen.getByRole('radio', { name: /macOS/ })
+  const winRadio = screen.getByRole('radio', { name: /Windows/ })
+  expect(macRadio).toHaveAttribute('aria-checked', 'true')
+  expect(winRadio).toHaveAttribute('aria-checked', 'false')
+  expect(screen.getByText(/Steam for Mac downloads/)).toBeInTheDocument()
   expect(listInstallLocations).not.toHaveBeenCalled()
+
   fireEvent.click(screen.getByRole('button', { name: 'Install' }))
-  expect(enqueueSteamDownload).toHaveBeenCalledWith('1091500', undefined)
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('1091500', undefined, 'macos')
   expect(onClose).toHaveBeenCalled()
+})
+
+it('lets the user pick Windows on a title that also ships a macOS build', async () => {
+  vi.mocked(enqueueSteamDownload).mockResolvedValue(undefined)
+  const onClose = vi.fn()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <InstallLocationDialog
+        game={{ appId: '620', title: 'Portal 2', hasMacBuild: true }}
+        onClose={onClose}
+      />
+    </QueryClientProvider>,
+  )
+  fireEvent.click(screen.getByRole('radio', { name: /Windows/ }))
+  const external = await screen.findByRole('radio', { name: /T7 · Games/ })
+  await waitFor(() => expect(external).toHaveAttribute('aria-checked', 'true'))
+  fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('620', '/Volumes/T7/Games', 'windows')
+  expect(onClose).toHaveBeenCalled()
+})
+
+it('preselects the missing platform when one build is already installed', async () => {
+  const onClose = vi.fn()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <InstallLocationDialog
+        game={{
+          appId: '620',
+          title: 'Portal 2',
+          hasMacBuild: true,
+          installedPlatforms: ['macos'],
+        }}
+        onClose={onClose}
+      />
+    </QueryClientProvider>,
+  )
+  expect(screen.getByRole('radio', { name: /macOS/ })).toBeDisabled()
+  expect(screen.getByText('Already installed')).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: /Windows/ })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
+  await screen.findByRole('radio', { name: /T7 · Games/ })
+  fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('620', '/Volumes/T7/Games', 'windows')
+})
+
+it('falls back to Windows when Steam for Mac is not installed', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <InstallLocationDialog
+        game={{
+          appId: '620',
+          title: 'Portal 2',
+          hasMacBuild: true,
+          macSteamInstalled: false,
+        }}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  )
+  expect(screen.getByRole('radio', { name: /macOS/ })).toBeDisabled()
+  expect(screen.getByText('Requires Steam for Mac')).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: /Windows/ })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
+})
+
+it('prompts to sign in to Steam when Windows is selected without a session', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <InstallLocationDialog
+        game={{
+          appId: '620',
+          title: 'Portal 2',
+          hasMacBuild: true,
+          windowsSignedIn: false,
+        }}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  )
+  fireEvent.click(screen.getByRole('radio', { name: /Windows/ }))
+  expect(screen.getByRole('button', { name: 'Sign in to Steam' })).toBeEnabled()
+  expect(listInstallLocations).not.toHaveBeenCalled()
 })

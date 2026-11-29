@@ -16,13 +16,20 @@ it('queues a repair and points to Downloads', async () => {
   vi.mocked(repairSteamGame).mockResolvedValue('queued')
   render(<RepairAction appId="2322010" title="God of War Ragnarök" order={3} />)
   fireEvent.click(screen.getByRole('button', { name: /Repair installation/ }))
-  await waitFor(() => expect(repairSteamGame).toHaveBeenCalledWith('2322010'))
+  await waitFor(() => expect(repairSteamGame).toHaveBeenCalledWith('2322010', undefined))
   await waitFor(() =>
     expect(notify.success).toHaveBeenCalledWith({
       title: 'Repair started',
       message: 'Steam is checking God of War Ragnarök. Progress shows in Downloads.',
     }),
   )
+})
+
+it('forwards the selected installation platform to repair', async () => {
+  vi.mocked(repairSteamGame).mockResolvedValue('queued')
+  render(<RepairAction appId="620" title="Portal 2" platform="windows" order={3} />)
+  fireEvent.click(screen.getByRole('button', { name: /Repair installation/ }))
+  await waitFor(() => expect(repairSteamGame).toHaveBeenCalledWith('620', 'windows'))
 })
 
 it('reports why a repair could not start', async () => {

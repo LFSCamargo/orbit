@@ -171,7 +171,7 @@ All frontend I/O goes through `src/lib/tauri.ts` → `invoke()`. In browser dev 
 
 | Command | Args | Returns | Notes |
 | ------- | ---- | ------- | ----- |
-| `enqueue_steam_download` | `appId`, `location?` | `void` | Adds an owned title to the FIFO queue; progress arrives as `steam-download-progress`. A title with a macOS build downloads that build through Steam for Mac and ignores `location` (see STEAM_WINDOWS.md). `location` is an install location id; without one the game keeps its current or last-used location, and a paused or installed copy always keeps its own |
+| `enqueue_steam_download` | `appId`, `location?`, `platform?` | `void` | Adds an owned title to the FIFO queue; progress arrives as `steam-download-progress`. `platform` is `'macos'` or `'windows'` (omitted defaults to macOS when available and Steam for Mac is installed, otherwise Windows); users can install either or both versions side-by-side and switch between them. macOS downloads go through Steam for Mac and ignore `location`; Windows downloads use `location` (without one the game keeps its current or last-used location, and a paused or installed copy always keeps its own) |
 | `list_install_locations` | — | `InstallLocation[]` | This Mac, then each added folder with free/total bytes, `available`, `isDefault`, `gameCount` |
 | `add_install_location` | `path` | `InstallLocation` | Canonical absolute folder outside Orbit's data and not the disk root or an unmounted `/Volumes` drive; creates missing subfolders on an existing parent/volume and prepares `<path>/Orbit Games/steamapps/common` + `libraryfolder.vdf`; up to 8 |
 | `remove_install_location` | `id` | `void` | Refused while games are installed there; files are never deleted |
@@ -186,7 +186,7 @@ All frontend I/O goes through `src/lib/tauri.ts` → `invoke()`. In browser dev 
 | `remove_component` | `id`, `version` | `void` | Removes any installed component version; clears active selection if pinned |
 | `get_game_compression` | — | `CompressionStatus` | Whether game compression is on and the compress/decompress job's progress |
 | `set_game_compression` | `enabled` | `CompressionStatus` | Saves the switch and starts compressing (or decompressing) every installed game; progress on `game-compression-progress` |
-| `repair_steam_game` | `appId` | `'queued' \| 'steam'` | Steam validates every file of an installed game, then its install scripts run again |
+| `repair_steam_game` | `appId`, `platform?` | `'queued' \| 'steam'` | Steam validates every file of the selected installed build (`'macos'` or `'windows'`), then Windows install scripts run again |
 | `remove_storage_item` | `paths` | `number` | Deletes Orbit-created files or folders strictly inside Orbit's data directory; returns freed bytes |
 
 ### Importers

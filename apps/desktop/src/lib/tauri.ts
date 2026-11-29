@@ -573,8 +573,11 @@ export async function retrySteamCatalogMetadata(): Promise<
  * then the game's setup steps run again. `queued` means the download queue
  * shows progress; `steam` means the open Steam for Mac window does it.
  */
-export async function repairSteamGame(appId: string): Promise<'queued' | 'steam'> {
-  return run('repair_steam_game', { appId })
+export async function repairSteamGame(
+  appId: string,
+  platform?: 'macos' | 'windows',
+): Promise<'queued' | 'steam'> {
+  return run('repair_steam_game', { appId, platform: platform ?? null })
 }
 
 export async function getGameCompression(): Promise<CompressionStatus> {
@@ -594,8 +597,13 @@ export async function setGameCompression(enabled: boolean): Promise<CompressionS
 export async function enqueueSteamDownload(
   appId: string,
   location?: string,
+  platform?: 'macos' | 'windows',
 ): Promise<void> {
-  return run('enqueue_steam_download', { appId, location: location ?? null })
+  return run('enqueue_steam_download', {
+    appId,
+    location: location ?? null,
+    platform: platform ?? null,
+  })
 }
 
 /** Steam's controller support for a title: `full`, `partial`, `none`, or null until known. */

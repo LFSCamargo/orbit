@@ -4,6 +4,7 @@
 // must not hide progress or restart a transfer, and the upcoming Steam library
 // install flow will report the same phases through this store.
 import { create } from 'zustand'
+import type { SteamDownloadPlatform } from '@/types/downloads'
 import type { SetupProgress } from '@/types/runtime'
 
 export type DownloadTask = {
@@ -30,7 +31,9 @@ type DownloadStore = {
   tasks: Record<string, DownloadTask>
   /** Last error per task key, kept until dismissed or a retry starts. */
   failures: Record<string, string>
-  start: (task: { key: string; label: string }) => void
+  /** Last requested Steam build platform per task key so Retry keeps the user's pick. */
+  platforms: Record<string, SteamDownloadPlatform>
+  start: (task: { key: string; label: string; platform?: SteamDownloadPlatform }) => void
   update: (key: string, progress: SetupProgress) => void
   finish: (key: string) => void
   fail: (key: string, error: string) => void
@@ -42,7 +45,8 @@ type DownloadStore = {
 export const useDownloadStore = create<DownloadStore>((set) => ({
   tasks: {},
   failures: {},
-  start: ({ key, label }) =>
+  platforms: {},
+  start: ({ key, label, platform }) =>
     set((state) => ({
       tasks: {
         ...state.tasks,
@@ -55,6 +59,7 @@ export const useDownloadStore = create<DownloadStore>((set) => ({
         },
       },
       failures: omit(state.failures, key),
+      platforms: platform ? { ...state.platforms, [key]: platform } : state.platforms,
     })),
   update: (key, progress) =>
     set((state) => {
@@ -90,6 +95,7 @@ export const useDownloadStore = create<DownloadStore>((set) => ({
     set((state) => ({
       tasks: omit(state.tasks, key),
       failures: omit(state.failures, key),
+      platforms: omit(state.platforms, key),
     })),
   clearCompleted: () =>
     set((state) => ({

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  alternateDownloadPlatform,
+  entryHasMacBuild,
   entrySizes,
   isPlaceholderDescription,
   uninstallAppId,
@@ -19,6 +21,13 @@ describe('installation preference', () => {
     } as LibraryEntry
     expect(selectInstallation(entry)?.id).toBe('external')
   })
+  it('falls back to an available installation if the preferred one was uninstalled', () => {
+    const entry = {
+      preferredInstallationId: 'removed-windows',
+      installations: [{ id: 'native', available: true, launchType: 'steam' }],
+    } as LibraryEntry
+    expect(selectInstallation(entry)?.id).toBe('native')
+  })
   it('defaults to the first available installation when no preference is saved', () => {
     const entry = {
       preferredInstallationId: null,
@@ -28,6 +37,131 @@ describe('installation preference', () => {
       ],
     } as LibraryEntry
     expect(selectInstallation(entry)?.id).toBe('native')
+  })
+})
+
+describe('dual-platform Steam builds', () => {
+  const steamEntry = (patch: Partial<LibraryEntry> = {}): LibraryEntry => ({
+    id: 'steam:620',
+    steamAppId: '620',
+    owned: true,
+    preferredInstallationId: null,
+    installations: [],
+    game: {
+      id: 'steam:620',
+      title: 'Portal 2',
+      sortTitle: 'portal 2',
+      provider: 'steam',
+      platform: 'macos',
+      launchConfig: { type: 'steam', appId: '620' },
+      artwork: {},
+      favorite: false,
+      hidden: false,
+      dateAdded: '',
+      totalPlaytimeSeconds: 0,
+      achievements: [],
+    },
+    ...patch,
+  })
+
+  it('detects when a Mac build exists even if Windows is installed', () => {
+    expect(entryHasMacBuild(steamEntry({ hasMacBuild: true }))).toBe(true)
+    expect(entryHasMacBuild(steamEntry({ hasMacBuild: false }))).toBe(false)
+    expect(
+      entryHasMacBuild(
+        steamEntry({
+          hasMacBuild: undefined,
+          installations: [
+            {
+              id: 'mac',
+              gameId: 'mac',
+              platform: 'macos',
+              path: null,
+              available: true,
+              launchType: 'steam',
+            },
+          ],
+        }),
+      ),
+    ).toBe(true)
+  })
+
+  it('offers the missing platform when only one Steam version is installed', () => {
+    expect(
+      alternateDownloadPlatform(
+        steamEntry({
+          installations: [
+            {
+              id: 'mac',
+              gameId: 'mac',
+              platform: 'macos',
+              path: null,
+              available: true,
+              launchType: 'steam',
+            },
+          ],
+        }),
+      ),
+    ).toBe('windows')
+    expect(
+      alternateDownloadPlatform(
+        steamEntry({
+          hasMacBuild: true,
+          installations: [
+            {
+              id: 'win',
+              gameId: 'win',
+              platform: 'windows',
+              path: '/Games/portal2.exe',
+              available: true,
+              launchType: 'wine',
+            },
+          ],
+        }),
+      ),
+    ).toBe('macos')
+    expect(
+      alternateDownloadPlatform(
+        steamEntry({
+          hasMacBuild: false,
+          installations: [
+            {
+              id: 'win',
+              gameId: 'win',
+              platform: 'windows',
+              path: '/Games/game.exe',
+              available: true,
+              launchType: 'wine',
+            },
+          ],
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      alternateDownloadPlatform(
+        steamEntry({
+          hasMacBuild: true,
+          installations: [
+            {
+              id: 'mac',
+              gameId: 'mac',
+              platform: 'macos',
+              path: null,
+              available: true,
+              launchType: 'steam',
+            },
+            {
+              id: 'win',
+              gameId: 'win',
+              platform: 'windows',
+              path: '/Games/portal2.exe',
+              available: true,
+              launchType: 'wine',
+            },
+          ],
+        }),
+      ),
+    ).toBeNull()
   })
 })
 

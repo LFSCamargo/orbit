@@ -191,6 +191,9 @@ pub fn unsaved_entries(catalog: Vec<XcloudCatalogEntry>, games: &[Game]) -> Vec<
                 installations: vec![],
                 preferred_installation_id: None,
                 run_info: None,
+                has_mac_build: false,
+                mac_install_size_bytes: None,
+                windows_install_size_bytes: None,
             }
         })
         .collect()

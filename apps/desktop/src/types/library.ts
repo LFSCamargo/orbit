@@ -34,6 +34,12 @@ export interface LibraryEntry {
   installations: LibraryInstallation[]
   preferredInstallationId: string | null
   runInfo?: LibraryRunInfo | null
+  /** True when Steam ships a macOS build alongside Windows. */
+  hasMacBuild?: boolean
+  /** Estimated macOS build size in bytes, when known from Steam metadata. */
+  macInstallSizeBytes?: number | null
+  /** Estimated Windows build size in bytes, when known from Steam metadata. */
+  windowsInstallSizeBytes?: number | null
 }
 export interface LibraryEntryPatch {
   favorite?: boolean

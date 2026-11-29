@@ -115,6 +115,12 @@ pub fn discover(account: &SteamAccount, roots: &[PathBuf]) -> LocalSteamSnapshot
                 if existing.mac_build.is_none() {
                     existing.mac_build = entry.mac_build;
                 }
+                if existing.mac_install_size_bytes.is_none() {
+                    existing.mac_install_size_bytes = entry.mac_install_size_bytes;
+                }
+                if existing.windows_install_size_bytes.is_none() {
+                    existing.windows_install_size_bytes = entry.windows_install_size_bytes;
+                }
             } else if entries_by_id.len() < MAX_ENTRIES {
                 entries_by_id.insert(app_id, entry);
             }
@@ -203,20 +209,27 @@ fn read_package_games(root: &Path) -> Vec<SteamCatalogEntry> {
             .name
             .filter(|name| !steam_catalog::is_placeholder_title(name, &app_id))
             .unwrap_or_else(|| steam_catalog::placeholder_title(&app_id));
-        // Orbit installs the macOS build when Steam has one, so that is the
-        // space it needs.
+        let windows_install_size_bytes = summary
+            .required_bytes
+            .and_then(|bytes| i64::try_from(bytes).ok());
+        let mac_install_size_bytes = summary
+            .mac_required_bytes
+            .and_then(|bytes| i64::try_from(bytes).ok());
+        // Default display size matches the macOS build when Steam ships one,
+        // while keeping both platform sizes for the install version picker.
         let install_size_bytes = if summary.has_mac_build {
-            summary.mac_required_bytes.or(summary.required_bytes)
+            mac_install_size_bytes.or(windows_install_size_bytes)
         } else {
-            summary.required_bytes
-        }
-        .and_then(|bytes| i64::try_from(bytes).ok());
+            windows_install_size_bytes
+        };
         games.push(SteamCatalogEntry {
             app_id,
             title,
             app_type: Some(app_type),
             install_size_bytes,
             mac_build: Some(summary.has_mac_build),
+            mac_install_size_bytes,
+            windows_install_size_bytes,
             ..SteamCatalogEntry::default()
         });
         if games.len() >= MAX_ENTRIES {
