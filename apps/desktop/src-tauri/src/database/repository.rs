@@ -131,7 +131,14 @@ impl GameRepository {
                          provider = ?3,
                          platform = ?4,
                          source_id = ?5,
-                         launch_config_json = ?6,
+                         launch_config_json = CASE
+                            WHEN stable_key GLOB 'steam-windows:*'
+                             AND json_extract(?6, '$.type') = 'wine'
+                             AND json_type(launch_config_json, '$.profile.compatibility') = 'object'
+                            THEN json_set(?6, '$.profile.compatibility',
+                                          json_extract(launch_config_json, '$.profile.compatibility'))
+                            ELSE ?6
+                         END,
                          artwork_json = ?7,
                          description = ?8,
                          install_size_bytes = ?9,
@@ -841,6 +848,27 @@ mod tests {
         assert_eq!(by_id[&a.id].description.as_deref(), Some("overridden"));
         assert_eq!(by_id[&a.id].artwork.cover.as_deref(), Some("/cache/a.png"));
         assert_eq!(by_id[&b.id].title, "Beta Renamed");
+    }
+
+    #[test]
+    fn steam_refresh_preserves_wine_compatibility_when_executable_moves() {
+        let repo = GameRepository::open_in_memory().unwrap();
+        let mut entry = sample_imported("steam-windows:3764200", "Requiem");
+        let profile = |executable: &str, graphics: Option<&str>| {
+            serde_json::from_value(serde_json::json!({
+                "type": "wine", "profile": {"executable": executable, "runtimePath": "/wine",
+                "compatibility": {"graphics": graphics}}
+            }))
+            .unwrap()
+        };
+        entry.launch_config = profile("/old/re9.exe", Some("dxvk"));
+        let inserted = repo.upsert_imported(std::slice::from_ref(&entry)).unwrap();
+        entry.launch_config = profile("/external/re9.exe", None);
+        repo.upsert_imported(&[entry]).unwrap();
+        let game = repo.get_game(&inserted.game_ids[0]).unwrap().unwrap();
+        let config = serde_json::to_value(game.launch_config).unwrap();
+        assert_eq!(config["profile"]["compatibility"]["graphics"], "dxvk");
+        assert_eq!(config["profile"]["executable"], "/external/re9.exe");
     }
 
     #[test]

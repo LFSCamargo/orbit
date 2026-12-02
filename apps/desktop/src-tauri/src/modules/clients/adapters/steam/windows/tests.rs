@@ -30,6 +30,44 @@ fn helper_steams_never_see_controllers() {
 }
 
 #[test]
+fn steam_runtime_command_exposes_bundled_gstreamer_paths_only_when_present() {
+    let temp = std::env::temp_dir().join(format!("orbit-steam-gst-{}", uuid::Uuid::new_v4()));
+    let bin = temp.join("Contents/MacOS");
+    let gst_ver = temp.join("Contents/lib/GStreamer.framework/Versions/1.0");
+    let plugins = gst_ver.join("lib/gstreamer-1.0");
+    let scanner_dir = gst_ver.join("libexec/gstreamer-1.0");
+    let scanner = scanner_dir.join("gst-plugin-scanner");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&plugins).unwrap();
+    std::fs::create_dir_all(&scanner_dir).unwrap();
+    let wine = bin.join("wine");
+    std::fs::write(&wine, b"").unwrap();
+    std::fs::write(&scanner, b"").unwrap();
+
+    let env = |command: &Command, key: &str| {
+        command
+            .get_envs()
+            .find(|(name, _)| *name == key)
+            .and_then(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()))
+    };
+    let game = PathBuf::from("/Orbit/runtimes/containers/games/steam-3764200/prefix");
+    let command = steam_runtime_command(&wine, &game);
+    assert_eq!(
+        env(&command, "GST_PLUGIN_SYSTEM_PATH_1_0").as_deref(),
+        Some(plugins.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        env(&command, "GST_PLUGIN_SCANNER_1_0").as_deref(),
+        Some(scanner.to_string_lossy().as_ref())
+    );
+
+    let without_gst = steam_runtime_command(Path::new("/opt/wine/bin/wine"), &game);
+    assert_eq!(env(&without_gst, "GST_PLUGIN_SYSTEM_PATH_1_0"), None);
+    assert_eq!(env(&without_gst, "GST_PLUGIN_SCANNER_1_0"), None);
+    std::fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
 fn a_saved_session_restores_a_missing_account() {
     let name = || Some("orbit_user".to_string());
     assert_eq!(account_to_restore(None, true, name()), name());

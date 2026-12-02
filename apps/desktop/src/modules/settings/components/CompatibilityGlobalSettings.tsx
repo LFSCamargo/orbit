@@ -16,6 +16,10 @@ import {
   getComponentStatus,
   updateCompatibilitySettings,
 } from '@/lib/tauri'
+import {
+  WINDOWS_DISPLAY_PRESETS,
+  windowsDisplayPreset,
+} from '@/lib/windowsDisplayPresets'
 import { Focusable } from '@/components/focus/Focusable'
 import type { CompatibilitySettings } from '@/types/runtime'
 
@@ -124,9 +128,6 @@ export function CompatibilityGlobalSettings() {
       setDraft({
         ...data,
         ...values,
-        resolution: 'custom',
-        resolutionWidth: 1920,
-        resolutionHeight: 1080,
         retinaMode: false,
       })
     }
@@ -260,20 +261,31 @@ export function CompatibilityGlobalSettings() {
 
         <SettingsGroup
           title="Display & compatibility"
-          description="Output is fixed at 1080p; the game controls its internal rendering."
+          description="Choose a virtual desktop size for Windows games."
         >
           <Field
             label="Display mode"
-            help="Fixed at 1920×1080 for every game. The virtual desktop and disabled Retina mode prevent automatic high-resolution presentation; select 1920×1080 in the game as well."
+            help="Applies the next time you launch a Windows game. For better performance, choose the same resolution in the game’s graphics settings."
           >
             <OptionSelect
               aria-label="Default display mode"
-              className={field}
-              value="custom"
-              onValueChange={() => undefined}
-              disabled
+              className={clsx(field, '!min-h-12')}
+              value={windowsDisplayPreset(data).id}
+              onValueChange={(value) => {
+                const preset = WINDOWS_DISPLAY_PRESETS.find(({ id }) => id === value)
+                if (preset) {
+                  const { resolutionWidth, resolutionHeight } = preset
+                  patch({ resolution: 'custom', resolutionWidth, resolutionHeight })
+                }
+              }}
             >
-              <option value="custom">1080p · 1920 × 1080</option>
+              {WINDOWS_DISPLAY_PRESETS.map(
+                ({ id, resolutionWidth, resolutionHeight }) => (
+                  <option key={id} value={id}>
+                    {`${id} · ${resolutionWidth} × ${resolutionHeight}`}
+                  </option>
+                ),
+              )}
             </OptionSelect>
           </Field>
           <div className="settings-control-rows contents">
@@ -369,7 +381,7 @@ export function CompatibilityGlobalSettings() {
           <div className="settings-control-rows contents">
             <Toggle
               label="D3DMetal DLSS support"
-              description="Translate supported in-game DLSS Super Resolution and Frame Generation to MetalFX (with Metal 4 on macOS 27+) via Apple GPTK. Select DLSS or Frame Generation inside the game after relaunching."
+              description="Enables MetalFX translation for supported DLSS features through Apple GPTK. Save and relaunch, then enable DLSS Frame Generation and VSync in the game."
               disabled={!hasGptk}
               checked={Boolean(d3dmetalActive && data.upscaling)}
               onChange={(upscaling) =>
@@ -382,7 +394,7 @@ export function CompatibilityGlobalSettings() {
             />
             <Toggle
               label="DXMT spatial upscaling"
-              description="Upscale the presentation surface with DXMT within Orbit's fixed 1080p desktop. Select DXMT as the graphics engine to change this option."
+              description="Upscale the presentation surface with DXMT within the selected Windows desktop size. Select DXMT as the graphics engine to change this option."
               disabled={!hasDxmt || !dxmtActive}
               checked={Boolean(dxmtActive && data.upscaling)}
               onChange={(upscaling) => {
@@ -401,20 +413,6 @@ export function CompatibilityGlobalSettings() {
               onChange={(dxmtNvidiaExtensions) => {
                 if (dxmtActive) patch({ dxmtNvidiaExtensions, graphics: 'dxmt' })
               }}
-            />
-            <Toggle
-              label="Frame generation"
-              description="Enabled automatically with D3DMetal DLSS support for games that include DLSS Frame Generation; Apple D3DMetal has no separate toggle."
-              disabled
-              checked={data.frameGeneration}
-              onChange={(frameGeneration) => patch({ frameGeneration })}
-            />
-            <Toggle
-              label="Frame generation VSync"
-              description="Not exposed by Apple D3DMetal; configure VSync inside the game."
-              disabled
-              checked={data.frameGenerationVsync}
-              onChange={(frameGenerationVsync) => patch({ frameGenerationVsync })}
             />
           </div>
         </CollapsiblePanel>

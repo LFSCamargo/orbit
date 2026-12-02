@@ -230,8 +230,12 @@ it('releases DXMT frame rate and NVIDIA extensions once DXMT is installed', asyn
   expect(limit).toBeEnabled()
   expect(screen.getByRole('switch', { name: 'DXMT NVIDIA extensions' })).toBeEnabled()
   expect(screen.getByLabelText('Default upscale ratio')).toBeDisabled()
-  expect(screen.getByRole('switch', { name: 'Frame generation' })).toBeDisabled()
-  expect(screen.getByRole('switch', { name: 'Frame generation VSync' })).toBeDisabled()
+  expect(
+    screen.queryByRole('switch', { name: 'Frame generation' }),
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('switch', { name: 'Frame generation VSync' }),
+  ).not.toBeInTheDocument()
 
   fireEvent.change(limit, { target: { value: '60' } })
   expect(screen.getByLabelText('Default graphics')).toHaveTextContent('DXMT')
@@ -330,23 +334,30 @@ it('keeps download progress across navigation and exposes retry after failure', 
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
 })
 
-it('fixes every game to a 1080p desktop without automatic or Retina controls', async () => {
+it.each([
+  ['900p · 1600 × 900', 1600, 900],
+  ['720p · 1280 × 720', 1280, 720],
+])('saves %s as the Windows desktop size', async (preset, width, height) => {
   renderSettings(true)
   const display = await screen.findByLabelText('Default display mode')
   expect(display).toHaveTextContent('1080p · 1920 × 1080')
-  expect(display).toBeDisabled()
+  expect(display).toBeEnabled()
   expect(
     screen.queryByRole('switch', { name: 'High Resolution Mode' }),
   ).not.toBeInTheDocument()
 
+  fireEvent.keyDown(display, { key: 'ArrowDown' })
+  fireEvent.click(await screen.findByRole('option', { name: preset }))
+  expect(display).toHaveTextContent(preset)
   await chooseSync('Default')
+  expect(updateCompatibilitySettings).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() =>
     expect(updateCompatibilitySettings).toHaveBeenCalledWith(
       expect.objectContaining({
         resolution: 'custom',
-        resolutionWidth: 1920,
-        resolutionHeight: 1080,
+        resolutionWidth: width,
+        resolutionHeight: height,
         retinaMode: false,
       }),
     ),
@@ -461,7 +472,9 @@ it('unlocks frame rate limiting on D3DMetal and keeps it when toggling DLSS', as
   fireEvent.click(dlss)
   fireEvent.click(dlss)
   expect(limit).toHaveValue(60)
-  expect(screen.getByRole('switch', { name: 'Frame generation' })).toBeDisabled()
+  expect(
+    screen.getByText(/enable DLSS Frame Generation and VSync in the game/i),
+  ).toBeVisible()
 
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() =>

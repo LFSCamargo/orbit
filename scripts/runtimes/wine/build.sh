@@ -107,6 +107,15 @@ rm -rf "$WORK/deps/include/SDL2"
 mkdir -p "$WORK/deps/include/SDL2"
 tar -xzf "$SDL_TARBALL" -C "$WORK/deps/include/SDL2" --strip-components=2 "SDL2-$SDL_VERSION/include"
 
+# Use development headers only from Homebrew. All linked media libraries and
+# runtime plugins come from the x86_64 Wine distribution.
+GST_HEADERS="${ORBIT_GSTREAMER_INCLUDE:-$BREW/opt/gstreamer/include/gstreamer-1.0}"
+GST_FRAMEWORK="$DEPS_FROM/GStreamer.framework"
+if [[ ! -f "$GST_HEADERS/gst/gst.h" || ! -f "$GST_FRAMEWORK/Libraries/libgstvideo-1.0.dylib" ]]; then
+  echo "Missing GStreamer headers or bundled x86_64 framework; see scripts/runtimes/wine/README.md" >&2
+  exit 2
+fi
+ln -sfn "$GST_FRAMEWORK/Libraries" "$WORK/deps/gst-lib"
 TOOLS_PATH="$BREW/opt/bison/bin:$BREW/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 build_env=(/usr/bin/env -i HOME="$HOME" PATH="$TOOLS_PATH" MACOSX_DEPLOYMENT_TARGET=11.0)
 
@@ -116,12 +125,14 @@ cd "$WORK/build"
 ln -sfn "$WORK/deps/lib/libfreetype.dylib" libfreetype.dylib
 # Reconfigure a tree from before SDL was enabled, so controllers are not lost.
 if [[ ! -f Makefile ]] || grep -q '^FREETYPE_LIBS = -L/opt/homebrew' Makefile ||
-  ! grep -q '^SDL2_LIBS = .*-lSDL2' Makefile; then
+  ! grep -q '^SDL2_LIBS = .*-lSDL2' Makefile || ! grep -q '^GSTREAMER_LIBS = .*-lgstreamer' Makefile; then
   arch -x86_64 "${build_env[@]}" \
     CC="clang -arch x86_64" CXX="clang++ -arch x86_64" \
     CPPFLAGS="-I$WORK/deps/include -I$WORK/deps/include/freetype2" \
     LDFLAGS="-L$WORK/deps/lib" PKG_CONFIG=false \
     FREETYPE_CFLAGS="-I$WORK/deps/include/freetype2" FREETYPE_LIBS="-L$WORK/deps/lib -lfreetype" \
+    GSTREAMER_CFLAGS="-I$GST_HEADERS -I$BREW/opt/glib/include/glib-2.0 -I$BREW/opt/glib/lib/glib-2.0/include" \
+    GSTREAMER_LIBS="-L$WORK/deps/gst-lib -lgstvideo-1.0 -lgstaudio-1.0 -lgstbase-1.0 -lgsttag-1.0 -lgstreamer-1.0 -lgobject-2.0 -lglib-2.0" \
     GNUTLS_CFLAGS="-I$WORK/deps/include" GNUTLS_LIBS="-L$WORK/deps/lib -lgnutls" \
     SDL2_CFLAGS="-I$WORK/deps/include/SDL2" SDL2_LIBS="-L$WORK/deps/lib -lSDL2" \
     ac_cv_lib_soname_freetype=libfreetype.6.dylib ac_cv_lib_soname_gnutls=libgnutls.30.dylib \
@@ -133,7 +144,7 @@ if [[ ! -f Makefile ]] || grep -q '^FREETYPE_LIBS = -L/opt/homebrew' Makefile ||
     --without-gphoto --without-gssapi --without-krb5 --without-netapi \
     --without-oss --without-pulse --without-sane --without-udev --without-usb \
     --without-v4l2 --without-pcap --without-inotify --with-sdl \
-    --without-gstreamer --with-gnutls --with-freetype --with-mingw \
+    --with-gstreamer --with-gnutls --with-freetype --with-mingw \
     --with-vulkan --with-opencl --with-coreaudio
 fi
 if ! grep -q '^SDL2_LIBS = .*-lSDL2' Makefile; then
@@ -155,6 +166,8 @@ rm -rf "$DEST.part"
 mkdir -p "$CONTENTS/MacOS"
 cp -a "$WORK/install/lib" "$WORK/install/share" "$CONTENTS/"
 cp -a "$WORK/deps/lib/." "$CONTENTS/lib/"
+cp -a "$GST_FRAMEWORK" "$CONTENTS/lib/"
+install_name_tool -add_rpath '@loader_path/../../GStreamer.framework/Libraries' "$UNIX_DIR/winegstreamer.so"
 # SDL2 with Orbit's pad bridge, so pads Orbit reads natively reach games.
 bash "$ROOT/scripts/runtimes/wine/build-sdl2.sh" --into "$CONTENTS/lib"
 cp -p "$UNIX_DIR/wine" "$CONTENTS/MacOS/wine"
@@ -182,6 +195,16 @@ done
 # The main executable's signature must bind this Info.plist.
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
+# Exercise the packaged DLL, Unix bridge and plugins in a disposable prefix.
+(
+  media_test="$(mktemp -d)"
+  trap 'rm -rf "$media_test"' EXIT
+  cd "$media_test"
+  x86_64-w64-mingw32-gcc "$ROOT/scripts/runtimes/wine/media-reader-test.c" -o read.exe -lmfplat -lmfreadwrite -lole32
+  ffmpeg -nostdin -loglevel error -f lavfi -i color=size=64x64:duration=1 -c:v libx264 -pix_fmt yuv420p sample.mp4
+  WINEPREFIX="$media_test/prefix" WINEDLLOVERRIDES='mscoree,mshtml=' WINEDEBUG=-all "$CONTENTS/MacOS/wine" read.exe
+  WINEPREFIX="$media_test/prefix" "$CONTENTS/MacOS/wineserver" -w
+)
 rm -rf "$DEST"
 mv "$DEST.part" "$DEST"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \

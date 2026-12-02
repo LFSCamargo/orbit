@@ -10,6 +10,8 @@ pub struct ContainerManifest {
     pub wine_key: String,
     pub wine_version: String,
     pub steam_seeded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wine_inf_stamp: Option<String>,
 }
 
 impl ContainerManifest {
@@ -54,9 +56,19 @@ mod tests {
             wine_key: "abc".into(),
             wine_version: "wine-10.0".into(),
             steam_seeded: true,
+            wine_inf_stamp: Some("1700000000:4096".into()),
         };
         manifest.write(&root).unwrap();
         assert_eq!(ContainerManifest::read(&root).unwrap().unwrap(), manifest);
+
+        // Legacy container.json without wineInfStamp must still deserialize cleanly.
+        fs::write(
+            root.join("container.json"),
+            r#"{"gameId":"game-1","wineKey":"abc","wineVersion":"wine-10.0","steamSeeded":true}"#,
+        )
+        .unwrap();
+        let legacy = ContainerManifest::read(&root).unwrap().unwrap();
+        assert_eq!(legacy.wine_inf_stamp, None);
         let _ = fs::remove_dir_all(root);
     }
 }

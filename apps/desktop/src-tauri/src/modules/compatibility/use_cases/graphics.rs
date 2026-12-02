@@ -25,6 +25,37 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn dxvk_container_installs_selected_d3d12_runtime() {
+        let root = std::env::temp_dir().join(format!("orbit-dx12-{}", uuid::Uuid::new_v4()));
+        let prefix = root.join("prefix");
+        let dxvk = root.join("dxvk");
+        let vkd3d = root.join("vkd3d");
+        fs::create_dir_all(dxvk.join("x64")).unwrap();
+        fs::write(dxvk.join("x64/dxgi.dll"), b"dxgi").unwrap();
+        for arch in ["x64", "x86"] {
+            fs::create_dir_all(vkd3d.join(arch)).unwrap();
+            for dll in ["d3d12.dll", "d3d12core.dll"] {
+                fs::write(vkd3d.join(arch).join(dll), arch).unwrap();
+            }
+        }
+        let selections = BTreeMap::from([
+            ("dxvk".into(), dxvk.to_string_lossy().into_owned()),
+            ("vkd3d-proton".into(), vkd3d.to_string_lossy().into_owned()),
+        ]);
+        let layer = apply(&prefix, GraphicsBackend::Dxvk, &selections).unwrap();
+        assert!(layer.overrides.contains("d3d12=n;d3d12core=n"));
+        for (dir, arch) in [("system32", "x64"), ("syswow64", "x86")] {
+            for dll in ["d3d12.dll", "d3d12core.dll"] {
+                assert_eq!(
+                    fs::read_to_string(prefix.join("drive_c/windows").join(dir).join(dll)).unwrap(),
+                    arch
+                );
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn links_d3dmetal_pe_files_and_keeps_the_unix_bridge_path() {
         let root = std::env::temp_dir().join(format!("orbit-gfx-{}", uuid::Uuid::new_v4()));
         let payload = root.join("gptk");

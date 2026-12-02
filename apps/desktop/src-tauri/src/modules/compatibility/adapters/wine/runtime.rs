@@ -79,7 +79,7 @@ impl WineAdapter {
     ) -> Result<PreparedWineLaunch> {
         progress("resolve");
         profile.validate_options()?;
-        let executable = validation::windows_executable(Path::new(&profile.executable))?;
+        let executable = validation::windows_executable_for_launch(Path::new(&profile.executable))?;
         progress("runtime");
         let mut runtime = probe(Path::new(&profile.runtime_path))?;
         let dir = prefix::game_directory(root, game_id)?;

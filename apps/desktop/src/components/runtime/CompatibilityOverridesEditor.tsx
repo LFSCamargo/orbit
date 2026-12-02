@@ -1,15 +1,18 @@
+import { useId } from 'react'
 import { OptionSelect } from '@/components/ui/option-select'
 import { useQuery } from '@tanstack/react-query'
 import { getComponentStatus } from '@/lib/tauri'
-import type { CompatibilityOverrides } from '@/types/runtime'
+import type { CompatibilityOverrides, GameDisplay } from '@/types/runtime'
 
 const field =
-  'mt-2 w-full rounded-card border border-orbit-border bg-orbit-surface px-3 py-2.5 text-sm text-orbit-foreground'
+  'mt-2 min-h-12 w-full rounded-card border border-orbit-border bg-orbit-surface px-3 py-2.5 text-sm text-orbit-foreground'
 
 export function CompatibilityOverridesEditor({
   value,
   onChange,
+  gameControlsResolution,
 }: {
+  gameControlsResolution: boolean
   value: CompatibilityOverrides
   onChange: (value: CompatibilityOverrides) => void
 }) {
@@ -24,6 +27,8 @@ export function CompatibilityOverridesEditor({
   const frameRateReady = hasGptk || hasDxmt || (hasDxvk && hasMoltenVk)
   const dxmtActive =
     value.graphics === 'dxmt' || (value.graphics === 'auto' && !hasGptk && hasDxmt)
+  const d3dmetalActive =
+    value.graphics === 'd3dmetal' || (value.graphics === 'auto' && hasGptk)
   const canEditDxmt = value.graphics === undefined || dxmtActive
   const patch = (next: CompatibilityOverrides) => onChange({ ...value, ...next })
   return (
@@ -31,12 +36,28 @@ export function CompatibilityOverridesEditor({
       <div>
         <h3 className="font-medium">Game-specific compatibility</h3>
         <p className="mt-1 text-xs text-orbit-muted">
-          “Use global default” inherits Settings → Compatibility without copying its
-          values. Display is fixed at 1920 × 1080 with high-resolution mode disabled for
-          every game.
+          {gameControlsResolution
+            ? 'Counter-Strike 2 uses its own in-game resolution settings.'
+            : 'Fit monitor detects 16:10, 16:9, and ultrawide displays. On displays without a matching mode, choose a fullscreen resolution in the game.'}
         </p>
       </div>
       <div className="grid gap-4 md:grid-cols-2">
+        <label className="text-sm text-orbit-muted">
+          Display mode
+          <OptionSelect
+            aria-label="Game display mode"
+            className={field}
+            value={gameControlsResolution ? 'inGame' : (value.gameDisplay ?? 'inherit')}
+            onValueChange={(mode) => patch({ gameDisplay: mode as GameDisplay })}
+            disabled={gameControlsResolution}
+          >
+            <option value="inherit">Use global default</option>
+            <option value="inGame">Choose in game</option>
+            <option value="fit1080p">Fit monitor · 1080p</option>
+            <option value="fit900p">Fit monitor · 900p</option>
+            <option value="fit720p">Fit monitor · 720p</option>
+          </OptionSelect>
+        </label>
         <label className="text-sm text-orbit-muted">
           Graphics
           <OptionSelect
@@ -51,7 +72,7 @@ export function CompatibilityOverridesEditor({
             }
           >
             <option value="">Use global default</option>
-            <option value="auto">Automatic (Wine default)</option>
+            <option value="auto">Automatic</option>
             <option value="wine">Wine</option>
             <option value="dxvk" disabled={!hasDxvk || !hasMoltenVk}>
               DXVK{!hasDxvk || !hasMoltenVk ? ' (component required)' : ''}
@@ -128,28 +149,25 @@ export function CompatibilityOverridesEditor({
         />
         <BooleanOverride
           label="D3DMetal DLSS support"
-          disabled={!hasGptk}
-          value={
-            value.graphics === undefined || value.graphics === 'd3dmetal'
-              ? value.upscaling
-              : false
+          description={
+            hasGptk
+              ? 'Set this to On and relaunch. On supported titles, enable DLSS Frame Generation and VSync in the game.'
+              : 'Install the Apple Game Porting Toolkit to use D3DMetal DLSS support.'
           }
+          disabled={!hasGptk}
+          value={value.graphics === undefined || d3dmetalActive ? value.upscaling : false}
           onChange={(upscaling) =>
-            patch({
-              upscaling,
-              graphics: 'd3dmetal',
-              dxmtNvidiaExtensions: false,
-            })
+            patch(
+              upscaling === undefined
+                ? { upscaling }
+                : { upscaling, graphics: 'd3dmetal', dxmtNvidiaExtensions: false },
+            )
           }
         />
         <BooleanOverride
           label="DXMT spatial upscaling"
           disabled={!hasDxmt || !canEditDxmt}
-          value={
-            value.graphics === undefined || value.graphics === 'dxmt'
-              ? value.upscaling
-              : false
-          }
+          value={canEditDxmt ? value.upscaling : false}
           onChange={(upscaling) => {
             if (canEditDxmt) patch({ upscaling, graphics: 'dxmt' })
           }}
@@ -162,18 +180,6 @@ export function CompatibilityOverridesEditor({
             if (canEditDxmt) patch({ dxmtNvidiaExtensions, graphics: 'dxmt' })
           }}
         />
-        <BooleanOverride
-          label="Frame generation"
-          disabled
-          value={value.frameGeneration}
-          onChange={(frameGeneration) => patch({ frameGeneration })}
-        />
-        <BooleanOverride
-          label="Frame generation VSync"
-          disabled
-          value={value.frameGenerationVsync}
-          onChange={(frameGenerationVsync) => patch({ frameGenerationVsync })}
-        />
       </div>
     </div>
   )
@@ -181,20 +187,24 @@ export function CompatibilityOverridesEditor({
 
 function BooleanOverride({
   label,
+  description,
   value,
   onChange,
   disabled = false,
 }: {
   label: string
+  description?: string
   value?: boolean
   disabled?: boolean
   onChange: (value?: boolean) => void
 }) {
+  const descriptionId = useId()
   return (
     <label className="text-sm text-orbit-muted">
       {label}
       <OptionSelect
         aria-label={`${label} override`}
+        aria-describedby={description ? descriptionId : undefined}
         className={field}
         disabled={disabled}
         value={value === undefined ? '' : value ? 'on' : 'off'}
@@ -206,6 +216,11 @@ function BooleanOverride({
         <option value="on">On</option>
         <option value="off">Off</option>
       </OptionSelect>
+      {description && (
+        <span id={descriptionId} className="mt-2 block text-xs">
+          {description}
+        </span>
+      )}
     </label>
   )
 }

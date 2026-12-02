@@ -33,6 +33,27 @@ pub enum Resolution {
     Custom,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GameDisplay {
+    #[default]
+    Inherit,
+    InGame,
+    Fit1080p,
+    Fit900p,
+    Fit720p,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum LaunchDisplay {
+    #[default]
+    Inherit,
+    InGame {
+        emulate: bool,
+    },
+    Fit((u32, u32)),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct CompatibilitySettings {
@@ -50,10 +71,12 @@ pub struct CompatibilitySettings {
     pub resolution: Resolution,
     pub resolution_width: u32,
     pub resolution_height: u32,
+    #[serde(skip)]
+    pub(crate) launch_display: LaunchDisplay,
 }
 
-const DISPLAY_WIDTH: u32 = 1920;
-const DISPLAY_HEIGHT: u32 = 1080;
+const DEFAULT_DISPLAY: (u32, u32) = (1920, 1080);
+const DISPLAY_PRESETS: [(u32, u32); 3] = [DEFAULT_DISPLAY, (1600, 900), (1280, 720)];
 
 /// The fresh-install defaults, used verbatim until the user saves a global
 /// row: Automatic picks GPTK (D3DMetal, the current Apple package is 4.0
@@ -75,8 +98,9 @@ impl Default for CompatibilitySettings {
             frame_rate_limit: None,
             dxmt_nvidia_extensions: false,
             resolution: Resolution::Custom,
-            resolution_width: DISPLAY_WIDTH,
-            resolution_height: DISPLAY_HEIGHT,
+            resolution_width: DEFAULT_DISPLAY.0,
+            resolution_height: DEFAULT_DISPLAY.1,
+            launch_display: LaunchDisplay::Inherit,
         }
     }
 }
@@ -98,6 +122,8 @@ pub struct CompatibilityOverrides {
     pub resolution: Option<Resolution>,
     pub resolution_width: Option<u32>,
     pub resolution_height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_display: Option<GameDisplay>,
 }
 
 impl CompatibilitySettings {
@@ -192,7 +218,7 @@ impl CompatibilitySettings {
         let mut merged = Self {
             graphics: overrides.graphics.unwrap_or(self.graphics),
             synchronization: overrides.synchronization.unwrap_or(self.synchronization),
-            retina_mode: overrides.retina_mode.unwrap_or(self.retina_mode),
+            retina_mode: false,
             metal_hud: overrides.metal_hud.unwrap_or(self.metal_hud),
             avx: overrides.avx.unwrap_or(self.avx),
             upscaling: overrides.upscaling.unwrap_or(self.upscaling),
@@ -205,23 +231,65 @@ impl CompatibilitySettings {
             dxmt_nvidia_extensions: overrides
                 .dxmt_nvidia_extensions
                 .unwrap_or(self.dxmt_nvidia_extensions),
-            resolution: overrides.resolution.unwrap_or(self.resolution),
-            resolution_width: overrides.resolution_width.unwrap_or(self.resolution_width),
-            resolution_height: overrides
-                .resolution_height
-                .unwrap_or(self.resolution_height),
+            // Legacy per-game display fields are still accepted in saved profiles.
+            resolution: self.resolution,
+            resolution_width: self.resolution_width,
+            resolution_height: self.resolution_height,
+            launch_display: LaunchDisplay::Inherit,
         };
-        merged.enforce_display_limit();
+        merged.normalize_display();
         merged
     }
 
-    /// The Windows desktop is deliberately bounded: Retina and Automatic can
-    /// otherwise resize the presentation surface to the native Retina display.
-    fn enforce_display_limit(&mut self) {
+    pub(crate) fn set_game_display(
+        &mut self,
+        selection: GameDisplay,
+        monitor: Option<(u32, u32)>,
+        game_controls_resolution: bool,
+    ) {
+        let selection = if game_controls_resolution {
+            GameDisplay::InGame
+        } else {
+            selection
+        };
+        self.launch_display = match selection {
+            GameDisplay::Inherit => LaunchDisplay::Inherit,
+            GameDisplay::InGame => LaunchDisplay::InGame { emulate: false },
+            GameDisplay::Fit1080p => fit_dimensions(monitor, 1080),
+            GameDisplay::Fit900p => fit_dimensions(monitor, 900),
+            GameDisplay::Fit720p => fit_dimensions(monitor, 720),
+        };
+    }
+
+    pub(crate) fn requested_fit(&self) -> Option<(u32, u32)> {
+        match self.launch_display {
+            LaunchDisplay::Fit(dimensions) => Some(dimensions),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn use_fitted_mode(&mut self, dimensions: (u32, u32)) {
+        self.launch_display = LaunchDisplay::Fit(dimensions);
+    }
+
+    pub(crate) fn fall_back_to_fullscreen_scaling(&mut self) {
+        self.launch_display = LaunchDisplay::InGame { emulate: true };
+    }
+
+    fn normalize_display(&mut self) {
+        (self.resolution_width, self.resolution_height) = self.display_dimensions();
         self.retina_mode = false;
         self.resolution = Resolution::Custom;
-        self.resolution_width = DISPLAY_WIDTH;
-        self.resolution_height = DISPLAY_HEIGHT;
+    }
+
+    /// Bound the Windows desktop even for callers with an unresolved profile.
+    fn display_dimensions(&self) -> (u32, u32) {
+        let dimensions = (self.resolution_width, self.resolution_height);
+        if self.resolution == Resolution::Custom && DISPLAY_PRESETS.contains(&dimensions) {
+            dimensions
+        } else {
+            DEFAULT_DISPLAY
+        }
     }
 
     /// Automatic prefers GPTK, then DXMT, then DXVK. An explicit Wine choice stays Wine.
@@ -301,7 +369,7 @@ impl CompatibilitySettings {
     /// Drop flags that cannot apply to the resolved engine so Play is not
     /// blocked by a leftover DXMT NVIDIA / MetalFX / frame-rate setting.
     pub fn sanitize_for_engine(&mut self) {
-        self.enforce_display_limit();
+        self.normalize_display();
         if self.graphics != GraphicsBackend::Dxmt {
             self.dxmt_nvidia_extensions = false;
         }
@@ -328,13 +396,41 @@ impl CompatibilitySettings {
         let mut operations = vec![
             hide_tray_icons(),
             reg_sz(r"HKCU\Software\Wine\Mac Driver", "RetinaMode", "n"),
-            reg_sz(r"HKCU\Software\Wine\Explorer", "Desktop", "Orbit"),
-            reg_sz(
-                r"HKCU\Software\Wine\Explorer\Desktops",
-                "Orbit",
-                &format!("{DISPLAY_WIDTH}x{DISPLAY_HEIGHT}"),
-            ),
         ];
+        let emulate = match self.launch_display {
+            LaunchDisplay::InGame { emulate } => {
+                // An empty name can leave Wine without a usable window station desktop.
+                operations.push(reg_sz(r"HKCU\Software\Wine\Explorer", "Desktop", "Default"));
+                emulate
+            }
+            display => {
+                let (width, height) = match display {
+                    LaunchDisplay::Fit(dimensions) => dimensions,
+                    _ => self.display_dimensions(),
+                };
+                let dimensions = format!("{width}x{height}");
+                // Wine can reuse an existing desktop at its original size.
+                let desktop = if (width, height) == DEFAULT_DISPLAY {
+                    "Orbit".to_owned()
+                } else {
+                    format!("Orbit-{dimensions}")
+                };
+                operations.extend([
+                    reg_sz(
+                        r"HKCU\Software\Wine\Explorer\Desktops",
+                        &desktop,
+                        &dimensions,
+                    ),
+                    reg_sz(r"HKCU\Software\Wine\Explorer", "Desktop", &desktop),
+                ]);
+                false
+            }
+        };
+        operations.push(reg_sz(
+            r"HKCU\Software\Wine\X11 Driver",
+            "EmulateModeset",
+            if emulate { "y" } else { "n" },
+        ));
         if self.graphics == GraphicsBackend::D3dmetal && self.upscaling {
             // NVIDIA's game-side NGX library looks here for the driver-side core.
             // An empty NGXCore key lets NVAPI/Reflex work while DLSS stays hidden.
@@ -346,6 +442,24 @@ impl CompatibilitySettings {
         }
         operations
     }
+}
+
+fn fit_dimensions(monitor: Option<(u32, u32)>, height: u32) -> LaunchDisplay {
+    let ratio = monitor
+        .filter(|&(_, height)| height != 0)
+        .map_or(16.0 / 9.0, |(width, height)| {
+            f64::from(width) / f64::from(height)
+        });
+    let ratio = if (1.4..1.69).contains(&ratio) {
+        16.0 / 10.0
+    } else if (2.1..=2.5).contains(&ratio) {
+        ratio
+    } else {
+        16.0 / 9.0
+    };
+    // Some renderers require an even width.
+    let width = ((ratio * f64::from(height) / 2.0).round() as u32) * 2;
+    LaunchDisplay::Fit((width, height))
 }
 
 /// Steam must stay silent: no tray icon, which Wine's explorer would turn into a
@@ -379,7 +493,7 @@ pub fn load_global(repo: &GameRepository) -> Result<CompatibilitySettings> {
         .load(repo)
         .map_err(anyhow::Error::msg)?
         .unwrap_or_default();
-    settings.enforce_display_limit();
+    settings.normalize_display();
     Ok(settings)
 }
 
@@ -398,7 +512,7 @@ pub fn save_global_in(
     let selections =
         crate::modules::compatibility::use_cases::components::selections::resolve(root, &actives);
     let mut settings = settings.clone();
-    settings.enforce_display_limit();
+    settings.normalize_display();
     settings.validate()?;
     settings.graphics = settings.launch_graphics(&selections);
     settings.sanitize_for_engine();
@@ -778,7 +892,7 @@ mod tests {
     }
 
     #[test]
-    fn display_is_fixed_to_1080p_for_globals_and_game_overrides() {
+    fn unsupported_and_legacy_display_modes_fall_back_to_1080p() {
         let settings = CompatibilitySettings {
             retina_mode: true,
             resolution: Resolution::Auto,
@@ -803,8 +917,77 @@ mod tests {
         let operations = settings.registry_adds();
         assert_eq!(operations[1][5], "/d");
         assert_eq!(operations[1][6], "n");
-        assert_eq!(operations[3][5], "/d");
-        assert_eq!(operations[3][6], "1920x1080");
+        assert_eq!(operations[2][5], "/d");
+        assert_eq!(operations[2][6], "1920x1080");
+        assert_eq!(operations[3][6], "Orbit");
+    }
+
+    #[test]
+    fn lower_display_presets_survive_save_and_reach_the_launch_registry() {
+        let root =
+            std::env::temp_dir().join(format!("orbit-display-settings-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let repo = GameRepository::open(&root.join("library.sqlite")).unwrap();
+        let profile: WineProfile = serde_json::from_value(serde_json::json!({
+            "executable": "/games/game.exe",
+            "runtimePath": "/wine",
+            "compatibility": {
+                "retinaMode": true,
+                "resolution": "custom",
+                "resolutionWidth": 1920,
+                "resolutionHeight": 1080
+            }
+        }))
+        .unwrap();
+        for (width, height, registry_size, desktop) in [
+            (1600, 900, "1600x900", "Orbit-1600x900"),
+            (1280, 720, "1280x720", "Orbit-1280x720"),
+            (1920, 1080, "1920x1080", "Orbit"),
+        ] {
+            let settings = CompatibilitySettings {
+                graphics: GraphicsBackend::Wine,
+                resolution_width: width,
+                resolution_height: height,
+                ..Default::default()
+            };
+            save_global_in(&root, &repo, &settings).unwrap();
+            let saved = load_global(&repo).unwrap();
+            assert_eq!(
+                (saved.resolution_width, saved.resolution_height),
+                (width, height)
+            );
+
+            let resolved = resolve_profile_in(&root, &repo, &profile).unwrap();
+            let operations = resolved.effective.registry_adds();
+            assert_eq!(operations[1][6], "n");
+            assert_eq!(operations[2][2], desktop);
+            assert_eq!(operations[2][6], registry_size);
+            assert_eq!(operations[3][2], "Desktop");
+            assert_eq!(operations[3][6], desktop);
+        }
+        drop(repo);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn profiles_can_fit_the_monitor_or_leave_resolution_to_the_game() {
+        let mut settings = CompatibilitySettings::default();
+        settings.set_game_display(GameDisplay::Fit720p, Some((3024, 1964)), false);
+        assert_eq!(settings.requested_fit(), Some((1152, 720)));
+        settings.set_game_display(GameDisplay::Fit900p, Some((3440, 1440)), false);
+        assert_eq!(settings.requested_fit(), Some((2150, 900)));
+        settings.set_game_display(GameDisplay::Fit900p, Some((1920, 1080)), false);
+        assert_eq!(settings.requested_fit(), Some((1600, 900)));
+        settings.use_fitted_mode((1600, 900));
+        assert_eq!(settings.registry_adds()[2][6], "1600x900");
+        settings.set_game_display(GameDisplay::Fit720p, Some((3024, 1964)), true);
+        assert_eq!(settings.requested_fit(), None);
+        let registry = settings.registry_adds();
+        assert_eq!(registry[2][2], "Desktop");
+        assert_eq!(registry[2][6], "Default");
+        assert!(!registry
+            .iter()
+            .any(|op| op[2] == "EmulateModeset" && op[6] == "y"));
     }
 
     #[test]

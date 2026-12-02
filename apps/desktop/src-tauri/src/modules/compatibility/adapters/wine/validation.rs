@@ -18,6 +18,9 @@ pub fn absolute_file(path: &Path) -> Result<PathBuf> {
     Ok(canonical)
 }
 pub fn windows_executable(path: &Path) -> Result<PathBuf> {
+    if crate::utils::paths::is_macos_metadata_file(path) {
+        bail!("Selected file is a macOS metadata file, not a Windows executable");
+    }
     if !path
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
@@ -43,4 +46,26 @@ pub fn windows_executable(path: &Path) -> Result<PathBuf> {
         bail!("File is not a Windows PE executable");
     }
     Ok(path)
+}
+
+/// Validates a Windows executable for launch. If an earlier import saved a
+/// macOS AppleDouble sidecar (`._Game.exe`) on an external drive, resolves it
+/// to the sibling `Game.exe` in the same folder before running full PE checks.
+pub fn windows_executable_for_launch(path: &Path) -> Result<PathBuf> {
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        bail!("Choose an absolute file path without parent traversal");
+    }
+    if crate::utils::paths::is_macos_metadata_file(path) {
+        if let Some(real_name) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("._"))
+        {
+            let sibling = path.with_file_name(real_name);
+            if sibling.is_file() {
+                return windows_executable(&sibling);
+            }
+        }
+    }
+    windows_executable(path)
 }

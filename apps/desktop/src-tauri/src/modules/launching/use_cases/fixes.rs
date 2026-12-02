@@ -47,6 +47,9 @@ const KNOWN: [KnownGame; 3] = [
     },
 ];
 
+/// Requiem requires DirectX 12 even after a startup failure.
+const REQUIEM_APP_ID: &str = "3764200";
+
 /// Settings files are a few KB; anything larger is not one.
 const CONFIG_LIMIT: u64 = 256 * 1024;
 /// Entries read when looking for an RE Engine ini in a game folder.
@@ -88,7 +91,9 @@ fn sanitize_steps(steps: HashMap<String, u8>) -> (HashMap<String, u8>, bool) {
     let before = steps.len();
     let kept: HashMap<String, u8> = steps
         .into_iter()
-        .filter(|(app_id, step)| valid_app_id(app_id) && *step == Fallback::DirectX11 as u8)
+        .filter(|(app_id, step)| {
+            valid_app_id(app_id) && app_id != REQUIEM_APP_ID && *step == Fallback::DirectX11 as u8
+        })
         .take(1024)
         .collect();
     let dropped = kept.len() != before;
@@ -145,7 +150,7 @@ pub fn record_startup_crash(
     app_id: &str,
     install_dir: Option<&Path>,
 ) -> Option<Fallback> {
-    if !valid_app_id(app_id) {
+    if !valid_app_id(app_id) || app_id == REQUIEM_APP_ID {
         return None;
     }
     let re_engine = install_dir.is_some_and(is_re_engine);
@@ -254,6 +259,7 @@ fn engine_configs(install_dir: &Path) -> Vec<std::path::PathBuf> {
         .take(SCAN_LIMIT)
         .flatten()
         .map(|entry| entry.path())
+        .filter(|path| !crate::utils::paths::is_macos_metadata_file(path))
         .filter(|path| {
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("ini"))
@@ -376,6 +382,18 @@ mod tests {
     }
 
     #[test]
+    fn requiem_keeps_dx12_after_a_startup_crash() {
+        let repo = GameRepository::open_in_memory().unwrap();
+        let dir = std::env::temp_dir().join(format!("orbit-requiem-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("re_chunk_000.pak"), b"pak").unwrap();
+        assert_eq!(record_startup_crash(&repo, "3764200", Some(&dir)), None);
+        let legacy = HashMap::from([("3764200".to_owned(), 1)]);
+        assert_eq!(sanitize_steps(legacy), (HashMap::new(), true));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn an_unknown_re_engine_game_gets_directx11_after_a_crash() {
         // Its own app id: `STEPS` is process-wide and other tests run in parallel.
         let repo = GameRepository::open_in_memory().unwrap();
@@ -383,6 +401,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("re_chunk_000.pak"), b"pak").unwrap();
         fs::write(dir.join("game_config.ini"), "TargetPlatform=DirectX12\n").unwrap();
+        fs::write(dir.join("._game_config.ini"), "TargetPlatform=DirectX12\n").unwrap();
         fs::write(dir.join("other.ini"), "Volume=10\n").unwrap();
         apply("9900001", &dir);
         assert!(
@@ -399,6 +418,12 @@ mod tests {
         assert!(fs::read_to_string(dir.join("game_config.ini"))
             .unwrap()
             .contains("DirectX11"));
+        assert!(
+            fs::read_to_string(dir.join("._game_config.ini"))
+                .unwrap()
+                .contains("DirectX12"),
+            "AppleDouble sidecar ini must be ignored"
+        );
         assert_eq!(
             fs::read_to_string(dir.join("other.ini")).unwrap(),
             "Volume=10\n"

@@ -13,7 +13,9 @@ const field =
 export function WineProfileEditor({
   value,
   onChange,
+  gameControlsResolution = false,
 }: {
+  gameControlsResolution?: boolean
   value: WineProfile
   onChange: (profile: WineProfile) => void
 }) {
@@ -68,6 +70,9 @@ export function WineProfileEditor({
       )}
       {error && <p role="alert">{String(error)}</p>}
       <CompatibilityOverridesEditor
+        gameControlsResolution={
+          gameControlsResolution || /(?:^|[\\/])cs2\.exe$/i.test(value.executable)
+        }
         value={value.compatibility ?? {}}
         onChange={(compatibility) => onChange({ ...value, compatibility })}
       />

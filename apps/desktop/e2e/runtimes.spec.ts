@@ -114,26 +114,30 @@ test('component rows expose a per-row install action and honest preview errors',
   await expect(install).toBeVisible()
   await expect(install).toContainText('Install')
   await install.click()
-  // The row shows the inline preview error; the global failure toast may
-  // mirror the same message, so assert either alert carries it rather than
-  // requiring a single element.
-  await expect(
-    page
-      .getByRole('alert')
-      .filter({ hasText: 'Managed downloads require the Orbit desktop app' })
-      .first(),
-  ).toBeVisible()
+  const toast = page.getByTestId('toast-error')
+  await expect(toast).toBeInViewport()
+  await expect(toast).toContainText('Managed downloads require the Orbit desktop app')
   await expect(
     page.locator('[data-focus-id="runtime-install-orbit-wine"]'),
   ).toContainText('Retry')
 })
 
-test('display is fixed at 1080p and DLSS support remains available', async ({ page }) => {
+test('the saved Windows display preset survives settings navigation', async ({
+  page,
+}) => {
   await page.goto('/')
   await page.locator('[data-focus-id="macos-nav-settings"]').click()
   await page.getByRole('button', { name: 'Game graphics', exact: true }).click()
-  await expect(page.getByLabel('Default display mode')).toHaveText('1080p · 1920 × 1080')
-  await expect(page.getByLabel('Default display mode')).toBeDisabled()
+  const display = page.getByLabel('Default display mode')
+  await expect(display).toHaveText('1080p · 1920 × 1080')
+  await display.click()
+  await expect(page.getByRole('option', { name: '900p · 1600 × 900' })).toBeVisible()
+  await page.getByRole('option', { name: '720p · 1280 × 720' }).click()
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Changes saved.')).toBeVisible()
+  await page.getByRole('button', { name: 'General', exact: true }).click()
+  await page.getByRole('button', { name: 'Game graphics', exact: true }).click()
+  await expect(display).toHaveText('720p · 1280 × 720')
   await expect(
     page.getByRole('switch', { name: 'High Resolution Mode', exact: true }),
   ).toHaveCount(0)
@@ -142,6 +146,9 @@ test('display is fixed at 1080p and DLSS support remains available', async ({ pa
     page.getByRole('switch', { name: 'D3DMetal DLSS support', exact: true }),
   ).toBeVisible()
   await expect(
-    page.getByText(/DLSS Super Resolution and Frame Generation to MetalFX/),
+    page.getByText(/enable DLSS Frame Generation and VSync in the game/i),
   ).toBeVisible()
+  await expect(
+    page.getByRole('switch', { name: 'Frame generation', exact: true }),
+  ).toHaveCount(0)
 })

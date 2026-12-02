@@ -145,6 +145,36 @@ pub fn base_command(executable: &Path) -> Command {
     cmd
 }
 
+pub fn bundled_gstreamer_env(executable: &Path) -> Vec<(&'static str, std::ffi::OsString)> {
+    let Some(wine_root) = executable.parent().and_then(Path::parent) else {
+        return Vec::new();
+    };
+    let framework = wine_root.join("lib/GStreamer.framework");
+    let Some(version_root) = ["Versions/Current", "Versions/1.0", ""]
+        .into_iter()
+        .map(|rel| {
+            if rel.is_empty() {
+                framework.clone()
+            } else {
+                framework.join(rel)
+            }
+        })
+        .find(|dir| dir.is_dir())
+    else {
+        return Vec::new();
+    };
+    let mut vars = Vec::new();
+    let plugins = version_root.join("lib/gstreamer-1.0");
+    if plugins.is_dir() {
+        vars.push(("GST_PLUGIN_SYSTEM_PATH_1_0", plugins.into_os_string()));
+    }
+    let scanner = version_root.join("libexec/gstreamer-1.0/gst-plugin-scanner");
+    if scanner.is_file() {
+        vars.push(("GST_PLUGIN_SCANNER_1_0", scanner.into_os_string()));
+    }
+    vars
+}
+
 pub fn command(executable: &Path, prefix: &Path) -> Command {
     let mut cmd = base_command(executable);
     cmd.env("WINEPREFIX", prefix)
@@ -153,7 +183,8 @@ pub fn command(executable: &Path, prefix: &Path) -> Command {
         .env("LC_ALL", "en_US.UTF-8")
         .envs(super::wine_capabilities::container_sync_env(executable))
         .envs(super::controllers::container_controller_env())
-        .envs(super::audio::container_audio_env());
+        .envs(super::audio::container_audio_env())
+        .envs(bundled_gstreamer_env(executable));
     if let Some(bin) = executable.parent() {
         let mut path = bin.as_os_str().to_owned();
         path.push(":/usr/bin:/bin:/usr/sbin:/sbin");

@@ -52,6 +52,7 @@ export function GameSettingsPanel({ game }: { game: Game }) {
       )}
       {draft.type === 'wine' ? (
         <WineProfileEditor
+          gameControlsResolution={game.provider === 'steam' && game.sourceId === '730'}
           value={draft.profile}
           onChange={(profile) => setDraft({ type: 'wine', profile })}
         />

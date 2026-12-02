@@ -24,6 +24,7 @@ interface OptionSelectProps {
   disabled?: boolean
   focusId?: string
   'aria-label'?: string
+  'aria-describedby'?: string
 }
 const INHERITED = '__orbit_inherited__'
 
@@ -36,6 +37,7 @@ export function OptionSelect({
   disabled,
   focusId,
   'aria-label': label,
+  'aria-describedby': descriptionId,
 }: OptionSelectProps) {
   const generatedId = useId()
   const id = focusId ?? generatedId
@@ -68,6 +70,7 @@ export function OptionSelect({
         data-focused={focused}
         className={clsx('orbit-focusable min-h-11', className)}
         aria-label={label}
+        aria-describedby={descriptionId}
       >
         <SelectValue />
       </SelectTrigger>

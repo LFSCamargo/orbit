@@ -18,7 +18,7 @@ points it at the selected translation layer. Wine Mono 10.4.1 (pinned) and Gecko
 
 `sources.json` pins the tarball URL and SHA-256. `release.version` is the Orbit
 Wine version: the CrossOver version, then Orbit's rebuild number
-(`26.3.0-2`). Bump the rebuild number whenever a patch or a bundled library
+(`26.3.0-3`). Bump the rebuild number whenever a patch or a bundled library
 changes. Orbit compares the numbers (`runtimes/orbit_wine.rs`), so a rebuild
 is offered to installed Orbits and onboarding picks it over the first build;
 reusing a version would leave every existing install on the old build. Build
@@ -32,8 +32,7 @@ It verifies the tarball, configures an x86_64 WoW64 build under Rosetta
 against a private copy of the Gcenx bundle's x86_64 libraries (so arm64
 Homebrew libraries are never linked), and installs a self-contained component
 at `runtimes/components/orbit-wine/<release.version>/`. Needs Xcode CLT and Homebrew
-`mingw-w64`, `bison`, `freetype`, and `gnutls` (headers). EGL, Wayland, FFmpeg,
-and GStreamer are not built.
+`mingw-w64`, `bison`, `freetype`, and `gnutls` (headers). Install `gstreamer` and `glib` for headers and `ffmpeg` for the SourceReader smoke test. The build packages the Gcenx x86_64 GStreamer framework and checks MP4 playback in a temporary prefix.
 
 SDL is built in: winebus' SDL backend is what maps Bluetooth and USB
 controllers to XInput on macOS. Without it winebus ignores generic HID gamepads

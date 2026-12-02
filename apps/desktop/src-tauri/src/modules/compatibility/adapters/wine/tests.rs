@@ -47,6 +47,13 @@ fn rejects_non_pe_files_and_reserved_environment() {
     let exe = root.join("fake.exe");
     fs::write(&exe, b"not a Windows executable").unwrap();
     assert!(validation::windows_executable(&exe).is_err());
+    let sidecar = root.join("._re9.exe");
+    fs::write(&sidecar, [0x00, 0x05, 0x16, 0x07]).unwrap();
+    let sidecar_err = validation::windows_executable(&sidecar).unwrap_err();
+    assert!(
+        sidecar_err.to_string().contains("macOS metadata"),
+        "expected clear metadata-file error, got: {sidecar_err:#}"
+    );
     let mut profile = WineProfile::default();
     profile
         .environment
@@ -80,6 +87,16 @@ fn valid_pe_and_arguments_remain_literal() {
     bytes[64..68].copy_from_slice(b"PE\0\0");
     fs::write(&exe, bytes).unwrap();
     assert!(validation::windows_executable(&exe).is_ok());
+    let sidecar = root.join("._game with spaces.exe");
+    fs::write(&sidecar, [0x00, 0x05, 0x16, 0x07]).unwrap();
+    assert_eq!(
+        validation::windows_executable_for_launch(&sidecar).unwrap(),
+        exe.canonicalize().unwrap()
+    );
+    assert!(
+        validation::windows_executable_for_launch(&root.join("sub/../._game with spaces.exe"))
+            .is_err()
+    );
     let p = WineProfile {
         arguments: vec!["hello world".into(), "; echo nope".into()],
         ..Default::default()
@@ -471,6 +488,209 @@ fn sanitized_child_environment_excludes_inherited_values() {
     std::env::remove_var("ORBIT_RUNTIME_TEST_SECRET");
     assert!(output.status.success());
     assert!(!String::from_utf8_lossy(&output.stdout).contains("ORBIT_RUNTIME_TEST_SECRET"));
+}
+
+#[test]
+#[cfg(unix)]
+fn command_exposes_bundled_gstreamer_paths_and_ignores_missing_bundle() {
+    let root = sandbox();
+    let wine = root.join("Contents/MacOS/wine");
+    let ver = root.join("Contents/lib/GStreamer.framework/Versions/1.0");
+    let plugins = ver.join("lib/gstreamer-1.0");
+    let scanner = ver.join("libexec/gstreamer-1.0/gst-plugin-scanner");
+    fs::create_dir_all(wine.parent().unwrap()).unwrap();
+    fs::create_dir_all(&plugins).unwrap();
+    fs::create_dir_all(scanner.parent().unwrap()).unwrap();
+    fs::write(&wine, b"").unwrap();
+    fs::write(&scanner, b"").unwrap();
+    std::os::unix::fs::symlink(
+        "1.0",
+        root.join("Contents/lib/GStreamer.framework/Versions/Current"),
+    )
+    .unwrap();
+    let current = root.join("Contents/lib/GStreamer.framework/Versions/Current");
+
+    let env = |cmd: &std::process::Command, key: &str| {
+        cmd.get_envs()
+            .find(|(name, _)| *name == key)
+            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    };
+
+    let cmd = process::command(&wine, &root.join("prefix"));
+    assert_eq!(
+        env(&cmd, "GST_PLUGIN_SYSTEM_PATH_1_0").as_deref(),
+        Some(current.join("lib/gstreamer-1.0").to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        env(&cmd, "GST_PLUGIN_SCANNER_1_0").as_deref(),
+        Some(
+            current
+                .join("libexec/gstreamer-1.0/gst-plugin-scanner")
+                .to_string_lossy()
+                .as_ref()
+        )
+    );
+
+    let plain = process::command(
+        std::path::Path::new("/opt/wine/bin/wine"),
+        &root.join("prefix"),
+    );
+    assert_eq!(env(&plain, "GST_PLUGIN_SYSTEM_PATH_1_0"), None);
+    assert_eq!(env(&plain, "GST_PLUGIN_SCANNER_1_0"), None);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn container_upgrade_runs_wineboot_unlinked_and_does_not_copy_update_timestamp() {
+    let root = sandbox();
+    let old_dist = root.join("old-wine");
+    let new_dist = root.join("new-wine");
+    fs::create_dir_all(old_dist.join("MacOS")).unwrap();
+    fs::create_dir_all(old_dist.join("share/wine")).unwrap();
+    fs::create_dir_all(new_dist.join("MacOS")).unwrap();
+    fs::create_dir_all(new_dist.join("share/wine")).unwrap();
+    fs::create_dir_all(new_dist.join("lib/wine/x86_64-unix")).unwrap();
+    fs::write(old_dist.join("share/wine/wine.inf"), b"[Version]\n").unwrap();
+    fs::write(
+        new_dist.join("share/wine/wine.inf"),
+        b"[Version]\n[RegisterDlls]\nwinegstreamer.dll\n",
+    )
+    .unwrap();
+    fs::write(
+        new_dist.join("lib/wine/x86_64-unix/winegstreamer.so"),
+        b"so",
+    )
+    .unwrap();
+    script(&old_dist.join("MacOS/wineserver"), "exit 0");
+    script(&new_dist.join("MacOS/wineserver"), "exit 0");
+    script(
+        &old_dist.join("MacOS/wine"),
+        "if [ \"$1\" = wineboot ]; then mkdir -p \"$WINEPREFIX/drive_c/windows/system32\" \"$WINEPREFIX/drive_c/windows/winsxs/x86_old\"; echo '[reg]' > \"$WINEPREFIX/system.reg\"; echo 'old' > \"$WINEPREFIX/drive_c/windows/system32/kernel32.dll\"; echo 'old-xs' > \"$WINEPREFIX/drive_c/windows/winsxs/x86_old/manifest.xml\"; echo '100' > \"$WINEPREFIX/.update-timestamp\"; fi",
+    );
+    let boot_log = root.join("new-wineboot.log");
+    script(
+        &new_dist.join("MacOS/wine"),
+        &format!(
+            "if [ \"$1\" = wineboot ]; then echo \"$1:$2:$WINEPREFIX\" >> '{}'; mkdir -p \"$WINEPREFIX/drive_c/windows/system32\" \"$WINEPREFIX/drive_c/windows/winsxs/x86_old\"; printf '[Software\\\\Wine]\\n\"winegstreamer.dll\"\\n' > \"$WINEPREFIX/system.reg\"; echo 'new' > \"$WINEPREFIX/drive_c/windows/system32/kernel32.dll\"; echo 'new-xs' > \"$WINEPREFIX/drive_c/windows/winsxs/x86_old/manifest.xml\"; echo 'newgst' > \"$WINEPREFIX/drive_c/windows/system32/winegstreamer.dll\"; echo '200' > \"$WINEPREFIX/.update-timestamp\"; fi",
+            boot_log.display()
+        ),
+    );
+
+    let old_runtime = super::detection::WineInstallation {
+        version: "26.3.0-2".into(),
+        path: old_dist.join("MacOS/wine").to_string_lossy().into_owned(),
+        server_path: old_dist
+            .join("MacOS/wineserver")
+            .to_string_lossy()
+            .into_owned(),
+    };
+    let new_runtime = super::detection::WineInstallation {
+        version: "26.3.0-3".into(),
+        path: new_dist.join("MacOS/wine").to_string_lossy().into_owned(),
+        server_path: new_dist
+            .join("MacOS/wineserver")
+            .to_string_lossy()
+            .into_owned(),
+    };
+    let data = root.join("data");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let log_file = std::sync::Arc::new(std::sync::Mutex::new(
+        fs::File::create(root.join("launch.log")).unwrap(),
+    ));
+
+    let first = containers::prepare_game(
+        &data,
+        "steam-3764200",
+        &old_runtime,
+        None,
+        &cancel,
+        &log_file,
+    )
+    .unwrap();
+    let old_base_dir = fs::read_dir(data.join("containers/bases"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let old_base_kernel = old_base_dir.join("prefix/drive_c/windows/system32/kernel32.dll");
+    let old_base_winsxs = old_base_dir.join("prefix/drive_c/windows/winsxs/x86_old/manifest.xml");
+    assert_eq!(fs::read_to_string(&old_base_kernel).unwrap().trim(), "old");
+    assert_eq!(
+        fs::read_to_string(&old_base_winsxs).unwrap().trim(),
+        "old-xs"
+    );
+
+    // Simulate a previously poisoned upgrade state: .update-timestamp was already
+    // overwritten to match the new build, while system.reg still lacks winegstreamer.dll.
+    fs::write(first.prefix.join(".update-timestamp"), b"200\n").unwrap();
+
+    let upgraded = containers::prepare_game(
+        &data,
+        "steam-3764200",
+        &new_runtime,
+        None,
+        &cancel,
+        &log_file,
+    )
+    .unwrap();
+    assert_eq!(upgraded.prefix, first.prefix);
+    assert_eq!(
+        fs::read_to_string(&old_base_kernel).unwrap().trim(),
+        "old",
+        "upgrading the container must not mutate the old base prefix through symlinks"
+    );
+    assert_eq!(
+        fs::read_to_string(&old_base_winsxs).unwrap().trim(),
+        "old-xs",
+        "upgrading the container must also unlink nested winsxs symlinks before wineboot -u"
+    );
+    let reg = fs::read_to_string(upgraded.prefix.join("system.reg")).unwrap();
+    assert!(
+        reg.contains("winegstreamer.dll"),
+        "upgrading container must run wineboot -u even if .update-timestamp was stale/copied"
+    );
+    let gst_link = upgraded
+        .prefix
+        .join("drive_c/windows/system32/winegstreamer.dll");
+    assert!(gst_link.exists());
+    assert!(fs::symlink_metadata(&gst_link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+
+    // Confirm link_windows_from_base itself never copies .update-timestamp.
+    let probe_base = root.join("probe-base");
+    let probe_game = root.join("probe-game");
+    fs::create_dir_all(probe_base.join("drive_c/windows/system32")).unwrap();
+    fs::create_dir_all(probe_game.join("drive_c/windows/system32")).unwrap();
+    fs::write(probe_base.join(".update-timestamp"), b"999").unwrap();
+    fs::write(probe_game.join(".update-timestamp"), b"111").unwrap();
+    containers::link_windows_from_base(&probe_base, &probe_game).unwrap();
+    assert_eq!(
+        fs::read_to_string(probe_game.join(".update-timestamp")).unwrap(),
+        "111"
+    );
+
+    // A second prepare with the same new runtime and healthy system.reg should not re-run wineboot -u.
+    let before = fs::read_to_string(&boot_log).unwrap();
+    containers::prepare_game(
+        &data,
+        "steam-3764200",
+        &new_runtime,
+        None,
+        &cancel,
+        &log_file,
+    )
+    .unwrap();
+    let after = fs::read_to_string(&boot_log).unwrap();
+    assert_eq!(
+        before, after,
+        "healthy up-to-date container must skip wineboot -u"
+    );
+
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

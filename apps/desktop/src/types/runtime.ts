@@ -66,7 +66,11 @@ export interface CompatibilitySettings {
   resolutionHeight: number
 }
 
-export type CompatibilityOverrides = Partial<CompatibilitySettings>
+export type GameDisplay = 'inherit' | 'inGame' | 'fit1080p' | 'fit900p' | 'fit720p'
+
+export type CompatibilityOverrides = Partial<CompatibilitySettings> & {
+  gameDisplay?: GameDisplay
+}
 
 export interface WineProfile {
   executable: string
@@ -173,6 +177,13 @@ export type SetupProgress =
       phase: 'Installing'
       component: string
       /** Native step shown instead of the generic setup copy, e.g. "Updating SteamCMD". */
+      message?: string
+      downloadedBytes?: number
+      totalBytes?: number
+    }
+  | {
+      phase: 'Compressing'
+      component: string
       message?: string
       downloadedBytes?: number
       totalBytes?: number

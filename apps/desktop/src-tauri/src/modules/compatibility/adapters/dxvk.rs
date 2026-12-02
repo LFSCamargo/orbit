@@ -23,8 +23,19 @@ impl GraphicsLayer for Dxvk {
             &["d3d11.dll", "d3d10core.dll", "dxgi.dll"],
             &[("x64", "x32"), ("x86_64-windows", "i386-windows")],
         )?;
+        let mut overrides = String::from("d3d11=n;dxgi=n;d3d10core=n");
+        if let Some(source) = selections.get("vkd3d-proton") {
+            // Fixed-size DLL and architecture lists keep setup independent of library size.
+            link_dlls(
+                prefix,
+                Path::new(source),
+                &["d3d12.dll", "d3d12core.dll"],
+                &[("x64", "x86"), ("x86_64-windows", "i386-windows")],
+            )?;
+            overrides.push_str(";d3d12=n;d3d12core=n");
+        }
         Ok(GraphicsLinks {
-            overrides: "d3d11=n;dxgi=n;d3d10core=n".into(),
+            overrides,
             ..Default::default()
         })
     }

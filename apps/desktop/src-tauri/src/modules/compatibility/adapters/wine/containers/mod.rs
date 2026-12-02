@@ -37,6 +37,7 @@ const SHARED_WINDOWS_DIRS: &[&str] = &[
     "drive_c/windows/globalization",
 ];
 const MAX_LINK_DEPTH: u8 = 12;
+const MAX_PRUNE_ENTRIES: usize = 65_536;
 
 /// Prepare a per-game container. `seed` is an existing ready prefix (a previous
 /// per-game bottle or the signed-in steam-windows prefix). When it is missing,
@@ -61,15 +62,23 @@ pub fn prepare_game(
     {
         bail!("Managed prefix cannot be a symlink");
     }
+    let stamp = prefix::wine_inf_stamp(runtime);
     if prefix_ready(&prefix_path) {
         let bases_root = root.join("bases");
-        drop_outside_links(&prefix_path, &bases_root)?;
-        // A ready prefix holds the player's saves and settings, so it is kept
-        // when the Wine changes: Wine updates an existing prefix on its next
-        // start. Only the manifest follows the new Wine.
+        prune_symlinks_outside(&prefix_path, Some(&bases_root))?;
         let existing = ContainerManifest::read(&dir)?;
         let wine_changed = existing.as_ref().is_none_or(|m| m.wine_key != key);
-        if wine_changed {
+        let stamp_needs_sync = prefix::needs_wine_inf_refresh(
+            runtime,
+            existing.as_ref().and_then(|m| m.wine_inf_stamp.as_deref()),
+            &prefix_path,
+        );
+        let needs_wine_update = wine_changed || stamp_needs_sync;
+        if needs_wine_update {
+            // Detach symlinks into shared bases/* before updating the container so
+            // wineboot -u updates only this prefix cleanly without mutating bases.
+            prune_symlinks_outside(&prefix_path, None)?;
+            prefix::refresh_wine_inf_prefix(runtime, &prefix_path, cancel, log)?;
             ContainerManifest {
                 game_id: game_id.to_string(),
                 wine_key: key.clone(),
@@ -78,20 +87,20 @@ pub fn prepare_game(
                     || steam::has_steam(&prefix_path),
                     |existing| existing.steam_seeded,
                 ),
+                wine_inf_stamp: stamp,
             }
             .write(&dir)?;
         }
-        // Deduplicate Windows system files against this Wine's base prefix.
-        // If Wine changed and the new base doesn't exist yet, prepare it so
-        // symlinks never point at the old Wine's base.
-        if wine_changed {
+        // Deduplicate Windows system files against this Wine's base prefix after
+        // any wineboot -u upgrade has already updated system.reg and DLLs.
+        if needs_wine_update {
             if let Ok(base_prefix) = resolve_source(&root, runtime, None, cancel, log) {
-                let _ = link_windows_from_base(&base_prefix, &prefix_path);
+                link_windows_best_effort(&base_prefix, &prefix_path, log);
             }
         } else if let Ok(base_dir) = directory(&root, "bases", &key) {
             let base_prefix = base_dir.join("prefix");
-            if prefix_ready(&base_prefix) {
-                let _ = link_windows_from_base(&base_prefix, &prefix_path);
+            if prefix_ready(&base_prefix) && !prefix::base_needs_refresh(&base_dir, runtime) {
+                link_windows_best_effort(&base_prefix, &prefix_path, log);
             }
         }
         return Ok(Container {
@@ -114,11 +123,21 @@ pub fn prepare_game(
     if !prefix_ready(&prefix_path) {
         bail!("Wine environment setup failed. See runtime diagnostics");
     }
+    if let Some(seed_prefix) = seed.filter(|path| prefix_ready(path)) {
+        if prefix::cloned_seed_needs_refresh(runtime, seed_prefix, &prefix_path) {
+            prune_symlinks_outside(&prefix_path, None)?;
+            prefix::refresh_wine_inf_prefix(runtime, &prefix_path, cancel, log)?;
+            if let Ok(base_prefix) = resolve_source(&root, runtime, None, cancel, log) {
+                link_windows_best_effort(&base_prefix, &prefix_path, log);
+            }
+        }
+    }
     let manifest = ContainerManifest {
         game_id: game_id.to_string(),
         wine_key: key,
         wine_version: runtime.version.clone(),
         steam_seeded: steam::has_steam(&prefix_path),
+        wine_inf_stamp: stamp,
     };
     manifest.write(&dir)?;
     Ok(Container {
@@ -139,18 +158,21 @@ pub fn link_windows_from_base(base_prefix: &Path, game_prefix: &Path) -> Result<
         let dst = game_prefix.join(rel);
         link_matching_files(&src, &dst, 0)?;
     }
-    let base_ts = base_prefix.join(".update-timestamp");
-    if base_ts.is_file() {
-        let game_ts = game_prefix.join(".update-timestamp");
-        if game_ts
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.file_type().is_symlink())
-        {
-            let _ = fs::remove_file(&game_ts);
-        }
-        let _ = clone::copy_file(&base_ts, &game_ts);
-    }
+    // Never copy `.update-timestamp` from base_prefix: each container owns its
+    // own registry update watermark so Wine still applies `wine.inf` on upgrade.
     Ok(())
+}
+
+fn link_windows_best_effort(base_prefix: &Path, game_prefix: &Path, log: &Arc<Mutex<fs::File>>) {
+    if let Err(err) = link_windows_from_base(base_prefix, game_prefix) {
+        if let Ok(mut file) = log.lock() {
+            use std::io::Write;
+            drop(writeln!(
+                file,
+                "warning: container deduplication skipped: {err:#}"
+            ));
+        }
+    }
 }
 
 #[cfg(not(unix))]
@@ -197,22 +219,49 @@ fn link_matching_files(src: &Path, dst: &Path, depth: u8) -> Result<()> {
 
 /// Remove system DLL symlinks that leave the prefix into shared components
 /// (while keeping intentional symlinks to Orbit's own `bases/` prefix).
-fn drop_outside_links(prefix: &Path, bases_root: &Path) -> Result<()> {
-    for dir in ["drive_c/windows/system32", "drive_c/windows/syswow64"] {
-        let Ok(entries) = fs::read_dir(prefix.join(dir)) else {
+/// Remove system DLL symlinks leaving `prefix` (optionally sparing `keep_root`,
+/// such as Orbit's `bases/` store, during routine hygiene).
+/// Complexity: O(entries) bounded by MAX_LINK_DEPTH and MAX_PRUNE_ENTRIES.
+fn prune_symlinks_outside(prefix: &Path, keep_root: Option<&Path>) -> Result<()> {
+    let mut budget = MAX_PRUNE_ENTRIES;
+    for dir in SHARED_WINDOWS_DIRS {
+        prune_dir_symlinks(&prefix.join(dir), prefix, keep_root, 0, &mut budget)?;
+    }
+    Ok(())
+}
+
+fn prune_dir_symlinks(
+    dir: &Path,
+    prefix: &Path,
+    keep_root: Option<&Path>,
+    depth: u8,
+    budget: &mut usize,
+) -> Result<()> {
+    if depth >= MAX_LINK_DEPTH || *budget == 0 {
+        return Ok(());
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
             continue;
         };
-        for entry in entries.flatten().take(8192) {
-            let path = entry.path();
-            let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
-            if is_link
-                && fs::read_link(&path).is_ok_and(|target| {
-                    !target.starts_with(prefix) && !target.starts_with(bases_root)
-                })
-            {
+        if kind.is_symlink() {
+            if fs::read_link(&path).is_ok_and(|target| {
+                !target.starts_with(prefix)
+                    && !keep_root.is_some_and(|root| target.starts_with(root))
+            }) {
                 fs::remove_file(&path)
                     .with_context(|| format!("Could not detach {}", path.display()))?;
             }
+        } else if kind.is_dir() {
+            prune_dir_symlinks(&path, prefix, keep_root, depth + 1, budget)?;
         }
     }
     Ok(())
@@ -246,7 +295,7 @@ fn resolve_source(
         return Ok(seed.to_path_buf());
     }
     let base = directory(root, "bases", &wine_key(runtime))?;
-    if prefix_ready(&base.join("prefix")) {
+    if prefix_ready(&base.join("prefix")) && !prefix::base_needs_refresh(&base, runtime) {
         return Ok(base.join("prefix"));
     }
     prefix::prepare(&base, runtime, cancel, log)
