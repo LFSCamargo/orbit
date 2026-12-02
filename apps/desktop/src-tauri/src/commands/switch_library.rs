@@ -21,9 +21,7 @@ pub async fn scan_switch_library_folder(
 }
 
 #[tauri::command]
-pub async fn scan_switch_library_from_library(
-    app: AppHandle,
-) -> Result<SwitchLibraryScan, String> {
+pub async fn scan_switch_library_from_library(app: AppHandle) -> Result<SwitchLibraryScan, String> {
     tauri::async_runtime::spawn_blocking(move || {
         scan_library_from_db(&app.state::<AppState>().repo)
     })

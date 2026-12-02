@@ -149,10 +149,7 @@ pub async fn clear_library(app: AppHandle) -> Result<usize, String> {
 }
 
 #[tauri::command]
-pub async fn get_setting(
-    app: AppHandle,
-    key: String,
-) -> Result<Option<serde_json::Value>, String> {
+pub async fn get_setting(app: AppHandle, key: String) -> Result<Option<serde_json::Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<AppState>()
             .repo

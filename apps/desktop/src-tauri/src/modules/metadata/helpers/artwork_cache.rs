@@ -93,7 +93,12 @@ pub fn flatten_icon_onto_black(bytes: &[u8]) -> Result<Vec<u8>, String> {
     flatten_decoded_icon(&img, bytes)
 }
 
-fn write_cache_bytes(game_id: &str, slot: &str, bytes: &[u8], mime: &str) -> Result<PathBuf, String> {
+fn write_cache_bytes(
+    game_id: &str,
+    slot: &str,
+    bytes: &[u8],
+    mime: &str,
+) -> Result<PathBuf, String> {
     let slot = allowed_slot(slot)?;
     let safe_game = sanitize_segment(game_id);
     if safe_game.is_empty() {

@@ -66,7 +66,9 @@ pub(crate) fn validate_download_url(id: &str, url: &str) -> Result<reqwest::Url>
     let expected_prefix = format!("/{repo}/releases/download/");
     let path = parsed.path();
     if !path.starts_with(&expected_prefix)
-        || path.split('/').any(|segment| segment == ".." || segment == ".")
+        || path
+            .split('/')
+            .any(|segment| segment == ".." || segment == ".")
     {
         bail!("Component download URL does not match the trusted {repo} release feed");
     }

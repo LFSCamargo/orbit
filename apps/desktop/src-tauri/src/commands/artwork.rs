@@ -63,8 +63,8 @@ fn read_validated_artwork_file(path: &Path, allowed_by_scope: bool) -> Result<St
     if bytes.len() as u64 > MAX_ARTWORK_FILE_BYTES {
         return Err("Image file exceeds the 25 MB limit".into());
     }
-    let format =
-        image::guess_format(&bytes).map_err(|_| "File is not a supported raster image".to_string())?;
+    let format = image::guess_format(&bytes)
+        .map_err(|_| "File is not a supported raster image".to_string())?;
     let mime = match format {
         ImageFormat::Png => "image/png",
         ImageFormat::Jpeg => "image/jpeg",
