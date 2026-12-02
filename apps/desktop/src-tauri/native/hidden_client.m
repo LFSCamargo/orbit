@@ -7,6 +7,7 @@
 //
 // - Steam's own processes (named by Wine after their Windows executable) never
 //   become regular apps and never activate themselves.
+// - Steam notification windows stay off screen.
 // - Status items (Wine's tray icons in the menu bar) stay hidden in every
 //   process that loads this library; explorer.exe hosts Steam's tray icon.
 //
@@ -70,6 +71,48 @@ static IMP orbit_replace(Class cls, SEL selector, id block)
     Method method = cls ? class_getInstanceMethod(cls, selector) : NULL;
     if (!method) return NULL;
     return method_setImplementation(method, imp_implementationWithBlock(block));
+}
+
+// Steam uses this internal title namespace for controller, friends, and
+// other notification popups. Match it only in Orbit's hidden Steam processes.
+static BOOL orbit_is_steam_toast(NSString *title)
+{
+    return orbit_is_hidden_process() && [title hasPrefix:@"notificationtoasts_"];
+}
+
+static void orbit_hook_toast_windows(void)
+{
+    Class windowClass = objc_getClass("NSWindow");
+    static IMP order_window, order_front, order_regardless, make_key_and_order, set_title;
+
+    order_window = orbit_replace(windowClass, @selector(orderWindow:relativeTo:),
+        ^(NSWindow *window, NSWindowOrderingMode mode, NSInteger number) {
+            if (mode != NSWindowOut && orbit_is_steam_toast(window.title)) return;
+            ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))order_window)(
+                window, @selector(orderWindow:relativeTo:), mode, number);
+        });
+    order_front = orbit_replace(windowClass, @selector(orderFront:),
+        ^(NSWindow *window, id sender) {
+            if (orbit_is_steam_toast(window.title)) return;
+            ((void (*)(id, SEL, id))order_front)(window, @selector(orderFront:), sender);
+        });
+    order_regardless = orbit_replace(windowClass, @selector(orderFrontRegardless),
+        ^(NSWindow *window) {
+            if (orbit_is_steam_toast(window.title)) return;
+            ((void (*)(id, SEL))order_regardless)(window, @selector(orderFrontRegardless));
+        });
+    make_key_and_order = orbit_replace(windowClass, @selector(makeKeyAndOrderFront:),
+        ^(NSWindow *window, id sender) {
+            if (orbit_is_steam_toast(window.title)) return;
+            ((void (*)(id, SEL, id))make_key_and_order)(
+                window, @selector(makeKeyAndOrderFront:), sender);
+        });
+    set_title = orbit_replace(windowClass, @selector(setTitle:),
+        ^(NSWindow *window, NSString *title) {
+            ((void (*)(id, SEL, NSString *))set_title)(window, @selector(setTitle:), title);
+            // A window can be ordered in before Wine passes its final title.
+            if (orbit_is_steam_toast(title) && window.isVisible) [window orderOut:nil];
+        });
 }
 
 static IMP original_transform;
@@ -171,6 +214,7 @@ __attribute__((constructor)) static void orbit_hidden_client_init(void)
                 return item;
             });
 
+        orbit_hook_toast_windows();
         _dyld_register_func_for_add_image(orbit_image_added);
 
         if (orbit_is_mac_client())

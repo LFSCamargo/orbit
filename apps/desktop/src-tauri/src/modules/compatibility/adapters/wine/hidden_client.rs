@@ -8,6 +8,8 @@
 //! `DYLD_INSERT_LIBRARIES`. Only the commands that start the container's Steam
 //! client get it; the game never does.
 
+use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -21,8 +23,6 @@ const LIBRARY: &[u8] = &[];
 const FILE_NAME: &str = "OrbitHiddenClient.dylib";
 const ENV_KEY: &str = "DYLD_INSERT_LIBRARIES";
 
-/// `<runtimes>/hidden-client/<content hash>/OrbitHiddenClient.dylib`, so a new
-/// build never overwrites a library a running Steam has loaded.
 fn library_path(runtimes: &Path, bytes: &[u8]) -> PathBuf {
     let digest = Sha256::digest(bytes);
     let key: String = digest[..8]
@@ -32,33 +32,52 @@ fn library_path(runtimes: &Path, bytes: &[u8]) -> PathBuf {
     runtimes.join("hidden-client").join(key).join(FILE_NAME)
 }
 
-/// Writes `bytes` to its content-addressed path once (O(size) when the file
-/// already exists, to check it). Returns the path, or `None` if it cannot be
-/// written.
 fn install(runtimes: &Path, bytes: &[u8]) -> Option<PathBuf> {
     if bytes.is_empty() {
         return None;
     }
     let path = library_path(runtimes, bytes);
-    let current = std::fs::symlink_metadata(&path).ok();
+    let current = fs::symlink_metadata(&path).ok();
     if current.as_ref().is_some_and(|meta| meta.is_file())
-        && std::fs::read(&path).ok().as_deref() == Some(bytes)
+        && fs::read(&path).ok().as_deref() == Some(bytes)
     {
         return Some(path);
     }
     let dir = path.parent()?;
-    if let Err(err) = std::fs::create_dir_all(dir) {
-        eprintln!("Orbit could not prepare the hidden Steam library: {err}");
+    if let Err(err) = fs::create_dir_all(dir) {
+        eprintln!("Orbit could not prepare {FILE_NAME}: {err}");
         return None;
     }
     let staging = dir.join(format!(".{FILE_NAME}.{}", uuid::Uuid::new_v4()));
-    let written = std::fs::write(&staging, bytes).and_then(|()| std::fs::rename(&staging, &path));
+    let written = fs::write(&staging, bytes).and_then(|()| fs::rename(&staging, &path));
     if let Err(err) = written {
-        let _ = std::fs::remove_file(&staging);
-        eprintln!("Orbit could not install the hidden Steam library: {err}");
+        let _ = fs::remove_file(&staging);
+        eprintln!("Orbit could not install {FILE_NAME}: {err}");
         return None;
     }
     Some(path)
+}
+
+fn append_dyld_library(command: &mut Command, lib_path: &Path) {
+    let existing = command
+        .get_envs()
+        .find(|(key, _)| *key == ENV_KEY)
+        .and_then(|(_, value)| value.map(OsString::from));
+    let merged = match existing {
+        Some(mut current) if !current.is_empty() => {
+            if !current
+                .to_string_lossy()
+                .split(':')
+                .any(|entry| Path::new(entry) == lib_path)
+            {
+                current.push(":");
+                current.push(lib_path.as_os_str());
+            }
+            current
+        }
+        _ => lib_path.as_os_str().to_os_string(),
+    };
+    command.env(ENV_KEY, merged);
 }
 
 /// Runs the command's Steam client hidden from the Dock, the menu bar and
@@ -73,7 +92,7 @@ pub fn apply(command: &mut Command) {
 
 fn apply_from(command: &mut Command, runtimes: &Path, bytes: &[u8]) {
     if let Some(path) = install(runtimes, bytes) {
-        command.env(ENV_KEY, path);
+        append_dyld_library(command, &path);
     }
 }
 
@@ -127,6 +146,25 @@ mod tests {
         apply_from(&mut command, &root, b"");
         assert!(env_of(&command).is_none());
         assert!(!root.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn blocks_steam_toast_windows_without_blocking_sign_in_or_game_windows() {
+        let root = temp_root();
+        let library = install(&root, LIBRARY).expect("embedded Steam library");
+        let test = root.join("window-probe");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("native/hidden_client_test.m");
+        let compiled = Command::new("xcrun")
+            .args(["clang", "-fobjc-arc", "-framework", "AppKit", "-o"])
+            .arg(&test)
+            .arg(source)
+            .status()
+            .expect("compile the window probe");
+        assert!(compiled.success());
+        let status = Command::new(&test).arg(library).status();
+        fs::remove_dir_all(root).expect("remove the scratch fixture");
+        assert!(status.expect("run the window probe").success());
     }
 
     #[cfg(target_os = "macos")]
