@@ -132,6 +132,31 @@
         filter: blur(26px);
         animation: splash-drift 16s ease-in-out infinite alternate;
       }
+      .splash-nebula--left {
+        left: -15vw;
+        top: -20vh;
+        width: 65vw;
+        height: 75vh;
+        background: radial-gradient(
+          closest-side,
+          rgb(255 90 45 / 0.3),
+          rgb(200 50 30 / 0.1) 55%,
+          transparent
+        );
+      }
+      .splash-nebula--right {
+        right: -12vw;
+        top: -18vh;
+        width: 55vw;
+        height: 65vh;
+        background: radial-gradient(
+          closest-side,
+          rgb(255 160 80 / 0.2),
+          rgb(180 90 40 / 0.07) 55%,
+          transparent
+        );
+        animation-delay: -7s;
+      }
       @keyframes splash-drift {
         to {
           transform: translate(-3%, 6%) scale(1.06);
@@ -191,7 +216,7 @@
           opacity: 1;
         }
         100% {
-          transform: rotate(215deg) translateX(calc(-1 * max(900px, 85vmax)));
+          transform: rotate(215deg) translateX(-155vh);
           opacity: 0;
         }
       }
@@ -404,37 +429,8 @@
   <body>
     <div id="orbit-splash" aria-hidden="true">
       <div class="splash-scene">
-        <div
-          class="splash-nebula"
-          style="
-            left: -15vw;
-            top: -20vh;
-            width: 65vw;
-            height: 75vh;
-            background: radial-gradient(
-              closest-side,
-              rgb(255 90 45 / 0.3),
-              rgb(200 50 30 / 0.1) 55%,
-              transparent
-            );
-          "
-        ></div>
-        <div
-          class="splash-nebula"
-          style="
-            right: -12vw;
-            top: -18vh;
-            width: 55vw;
-            height: 65vh;
-            background: radial-gradient(
-              closest-side,
-              rgb(255 160 80 / 0.2),
-              rgb(180 90 40 / 0.07) 55%,
-              transparent
-            );
-            animation-delay: -7s;
-          "
-        ></div>
+        <div class="splash-nebula splash-nebula--left"></div>
+        <div class="splash-nebula splash-nebula--right"></div>
         <div class="splash-stars"></div>
         <div class="splash-atmosphere"></div>
         <div class="splash-planet">
@@ -467,48 +463,44 @@
           seed = (seed * 16807) % 2147483647
           return (seed - 1) / 2147483646
         }
-        var html = ''
+        // Tauri's style nonce blocks HTML style attributes. Set particle
+        // properties through the CSSOM so they work in the packaged app.
+        var particles = document.createDocumentFragment()
         for (var i = 0; i < 46; i++) {
           var near = i % 3 === 0
           var size = near ? 1.4 + random() * 1.8 : 0.7 + random() * 0.8
           var glow = near ? 0.55 + random() * 0.45 : 0.2 + random() * 0.3
-          html +=
-            '<span class="splash-sparkle" style="left:' +
-            (random() * 100).toFixed(2) +
-            '%;top:' +
-            (random() * 72).toFixed(2) +
-            '%;width:' +
-            size.toFixed(2) +
-            'px;height:' +
-            size.toFixed(2) +
-            'px;--glow:' +
-            glow.toFixed(2) +
-            ';--period:' +
-            (2 + random() * 3.5).toFixed(2) +
-            's;--delay:' +
-            (-random() * 6).toFixed(2) +
-            's;' +
-            (near
-              ? 'box-shadow:0 0 ' + (size * 3).toFixed(1) + 'px rgb(255 236 220/.6)'
-              : '') +
-            '"></span>'
+          var sparkle = document.createElement('span')
+          sparkle.className = 'splash-sparkle'
+          sparkle.style.left = (random() * 100).toFixed(2) + '%'
+          sparkle.style.top = (random() * 72).toFixed(2) + '%'
+          sparkle.style.width = size.toFixed(2) + 'px'
+          sparkle.style.height = sparkle.style.width
+          sparkle.style.setProperty('--glow', glow.toFixed(2))
+          sparkle.style.setProperty('--period', (2 + random() * 3.5).toFixed(2) + 's')
+          sparkle.style.setProperty('--delay', (-random() * 6).toFixed(2) + 's')
+          if (near) {
+            sparkle.style.boxShadow =
+              '0 0 ' + (size * 3).toFixed(1) + 'px rgb(255 236 220/.6)'
+          }
+          particles.appendChild(sparkle)
         }
-        // Meteors are already mid-flight on the first frame (negative delays),
-        // so they streak across even a short splash.
+        // Offset each lane by the horizontal distance traveled at mid-flight
+        // (155vh × cos(35deg) × 0.46 ≈ 58vh), so it crosses the visible sky.
+        // Spread the initial phases independently of the lanes.
         for (var m = 0; m < 18; m++) {
           var duration = 2.5 + random() * 2.5
-          html +=
-            '<span class="splash-meteor" style="left:' +
-            (-28 + (m / 18) * 100 + random() * 6).toFixed(2) +
-            '%;top:' +
-            (-10 + random() * 35).toFixed(2) +
-            '%;--delay:' +
-            (-random() * duration).toFixed(2) +
-            's;--duration:' +
-            duration.toFixed(2) +
-            's"></span>'
+          var lane = 4 + (m / 18) * 90 + random() * 4
+          var meteor = document.createElement('span')
+          meteor.className = 'splash-meteor'
+          meteor.style.left = 'calc(' + lane.toFixed(2) + '% - 58vh)'
+          meteor.style.top = (-15 + random() * 27).toFixed(2) + '%'
+          var phase = (((m * 7) % 18) + random()) / 18
+          meteor.style.setProperty('--delay', (-phase * duration).toFixed(2) + 's')
+          meteor.style.setProperty('--duration', duration.toFixed(2) + 's')
+          particles.appendChild(meteor)
         }
-        splash.querySelector('.splash-stars').innerHTML = html
+        splash.querySelector('.splash-stars').appendChild(particles)
         function size() {
           var w = window.innerWidth
           var h = window.innerHeight

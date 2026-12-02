@@ -1,5 +1,53 @@
 import { chromium, expect, test } from '@playwright/test'
 
+test('every meteor crosses the sky at fullscreen sizes under the production style policy', async ({
+  page,
+}) => {
+  await page.route(/\/assets\/index-[^/]+\.js$/, (route) => route.abort())
+  await page.route('/', async (route) => {
+    const response = await route.fetch()
+    const html = await response.text()
+    // Tauri adds a style nonce, which causes unsafe-inline to be ignored.
+    await route.fulfill({
+      response,
+      headers: {
+        ...response.headers(),
+        'content-security-policy':
+          "style-src 'self' 'unsafe-inline' 'nonce-orbit-splash'",
+      },
+      body: html.replace('<style>', '<style nonce="orbit-splash">'),
+    })
+  })
+  await page.goto('/')
+  const meteors = page.locator('.splash-meteor')
+  await expect(meteors.first()).toHaveCSS('animation-name', 'splash-meteor')
+  await expect(page.locator('.splash-sparkle').first()).toHaveCSS(
+    'animation-name',
+    'splash-twinkle',
+  )
+  for (const width of [1920, 3440]) {
+    await page.setViewportSize({ width, height: 1080 })
+    const centerPoints = await meteors.evaluateAll((elements) =>
+      elements.map((meteor) => {
+        const animation = meteor.getAnimations()[0]!
+        const { delay, duration } = animation.effect!.getComputedTiming()
+        animation.pause()
+        animation.currentTime = delay + Number(duration) * 1.46
+        const { x, y } = meteor.getBoundingClientRect()
+        return { x, y, opacity: Number(getComputedStyle(meteor).opacity) }
+      }),
+    )
+    expect(centerPoints).toHaveLength(18)
+    for (const { x, y, opacity } of centerPoints) {
+      expect(x).toBeGreaterThan(0)
+      expect(x).toBeLessThan(width)
+      expect(y).toBeGreaterThan(0)
+      expect(y).toBeLessThan(1080 * 0.84)
+      expect(opacity).toBeGreaterThan(0.9)
+    }
+  }
+})
+
 test('meteors fade in and out when their flight loops', async ({ page }) => {
   await page.route(/\/assets\/index-[^/]+\.js$/, (route) => route.abort())
   await page.goto('/')
