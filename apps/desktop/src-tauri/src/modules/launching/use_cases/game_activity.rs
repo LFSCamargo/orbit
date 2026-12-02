@@ -1,6 +1,6 @@
-//! Whether a game is playing, so Orbit's background loops stand down while it
-//! does: the controller poller only watches Home (no 60 Hz stick-scroll events
-//! into the hidden WebView) and the network monitor stops pushing samples.
+//! Game activity and controller routing. The network monitor stands down for
+//! an active session, while controller polling also considers whether Orbit
+//! is in the foreground.
 //!
 //! A local session (a game process) and an Xbox Cloud stream playing in
 //! Orbit's own player both count.
@@ -37,9 +37,23 @@ pub fn running() -> bool {
     RUNNING.load(Ordering::SeqCst) || CLOUD_STREAMING.load(Ordering::SeqCst)
 }
 
+/// Local sessions yield menu input when Orbit comes forward. Cloud streams
+/// use their own player input until paused.
+pub fn routes_to_orbit(local: bool, streaming: bool, orbit_active: bool) -> bool {
+    !streaming && (!local || orbit_active)
+}
+
+pub fn controller_in_orbit(orbit_active: bool) -> bool {
+    routes_to_orbit(
+        local_session(),
+        CLOUD_STREAMING.load(Ordering::SeqCst),
+        orbit_active,
+    )
+}
+
 /// How often the controller listener polls.
-pub fn controller_poll_interval() -> Duration {
-    if running() {
+pub fn controller_poll_interval(orbit_active: bool) -> Duration {
+    if !controller_in_orbit(orbit_active) {
         GAME_POLL
     } else {
         MENU_POLL
@@ -55,10 +69,13 @@ mod tests {
     fn background_work_backs_off_while_a_game_or_cloud_stream_plays() {
         set_running(false);
         set_cloud_streaming(false);
-        assert_eq!(controller_poll_interval(), MENU_POLL);
+        assert_eq!(controller_poll_interval(false), MENU_POLL);
         set_running(true);
         assert!(running());
-        assert_eq!(controller_poll_interval(), GAME_POLL);
+        assert_eq!(controller_poll_interval(false), GAME_POLL);
+        assert!(!controller_in_orbit(false));
+        assert!(controller_in_orbit(true));
+        assert_eq!(controller_poll_interval(true), MENU_POLL);
         set_running(false);
         assert!(!running());
 
@@ -66,7 +83,8 @@ mod tests {
         // (camera) scroll events into the WebView decoding the video.
         set_cloud_streaming(true);
         assert!(running());
-        assert_eq!(controller_poll_interval(), GAME_POLL);
+        assert_eq!(controller_poll_interval(false), GAME_POLL);
+        assert!(!controller_in_orbit(true));
         // Ending a local session does not end the stream's stand-down.
         set_running(false);
         assert!(running());

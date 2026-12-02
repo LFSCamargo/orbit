@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -5,8 +6,11 @@ use std::time::{Duration, Instant};
 use std::collections::HashMap;
 
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
-use objc2_app_kit::NSApplicationDidBecomeActiveNotification;
-use objc2_foundation::{NSNotificationCenter, NSOperationQueue};
+use objc2_app_kit::{
+    NSApplication, NSApplicationDidBecomeActiveNotification,
+    NSApplicationDidResignActiveNotification,
+};
+use objc2_foundation::{MainThreadMarker, NSNotificationCenter, NSOperationQueue};
 use objc2_game_controller::{
     GCController, GCControllerDidConnectNotification, GCControllerDidDisconnectNotification,
     GCInputButtonHome, GCSystemGestureState,
@@ -17,6 +21,7 @@ use tauri::{AppHandle, Emitter};
 use super::native_pads::PadState;
 
 static APP: OnceLock<Arc<AppHandle>> = OnceLock::new();
+static ORBIT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_HOME_PRESS: Mutex<Option<Instant>> = Mutex::new(None);
 const HOME_DEBOUNCE: Duration = Duration::from_millis(250);
 const STICK_SCROLL_DEADZONE: f32 = 0.14;
@@ -32,6 +37,12 @@ struct StickScrollPayload {
 /// Capture the controller Home / Guide button and bring Orbit to the front instead of
 /// Apple Games, Steam, or other system handlers.
 pub fn start_controller_home(app: AppHandle) {
+    if let Some(mtm) = MainThreadMarker::new() {
+        ORBIT_ACTIVE.store(
+            NSApplication::sharedApplication(mtm).isActive(),
+            Ordering::Relaxed,
+        );
+    }
     super::xinput_usb::start(app.clone());
     let app = Arc::new(app);
     let _ = APP.set(app.clone());
@@ -41,14 +52,12 @@ pub fn start_controller_home(app: AppHandle) {
     }
 
     reapply_gesture_overrides();
-    register_observers(app);
+    register_observers();
     start_gilrs_background_listener();
 }
 
-/// Re-apply gesture overrides when Orbit becomes active again.
-#[allow(dead_code)]
-pub fn refresh_controller_home_bindings() {
-    reapply_gesture_overrides();
+pub(super) fn orbit_active() -> bool {
+    ORBIT_ACTIVE.load(Ordering::Relaxed)
 }
 
 /// Poll gamepads at the HID layer so Home works while another app is focused.
@@ -93,18 +102,21 @@ fn start_gilrs_background_listener() {
             let now = Instant::now();
             let dt_ms = now.duration_since(last_poll).as_secs_f32() * 1000.0;
             last_poll = now;
-            // The game owns the sticks; Orbit only listens for Home meanwhile.
-            if !crate::modules::launching::use_cases::game_activity::running() {
+            let active = orbit_active();
+            use crate::modules::launching::use_cases::game_activity;
+            if game_activity::controller_in_orbit(active) {
                 dispatch_stick_scroll(&gilrs, dt_ms.min(32.0));
                 send_pads(&gilrs, &mut sent);
             } else if !sent.is_empty() {
                 // Sent again in full when Orbit is back in front.
-                sent.clear();
+                if let Some(app) = APP.get() {
+                    for (_, (id, _)) in sent.drain() {
+                        super::native_pads::emit(app, &id, None);
+                    }
+                }
             }
 
-            thread::sleep(
-                crate::modules::launching::use_cases::game_activity::controller_poll_interval(),
-            );
+            thread::sleep(game_activity::controller_poll_interval(active));
         }
     });
 }
@@ -192,7 +204,7 @@ fn stick_scroll(x: f32, y: f32, dt_ms: f32) -> Option<StickScrollPayload> {
     })
 }
 
-fn register_observers(_app: Arc<AppHandle>) {
+fn register_observers() {
     unsafe {
         let center = NSNotificationCenter::defaultCenter();
         let queue = NSOperationQueue::mainQueue();
@@ -218,6 +230,7 @@ fn register_observers(_app: Arc<AppHandle>) {
         );
 
         let active_block = block2::RcBlock::new(move |_notification| {
+            ORBIT_ACTIVE.store(true, Ordering::Relaxed);
             reapply_gesture_overrides();
         });
         center.addObserverForName_object_queue_usingBlock(
@@ -225,6 +238,16 @@ fn register_observers(_app: Arc<AppHandle>) {
             None,
             Some(&queue),
             &active_block,
+        );
+
+        let inactive_block = block2::RcBlock::new(move |_notification| {
+            ORBIT_ACTIVE.store(false, Ordering::Relaxed);
+        });
+        center.addObserverForName_object_queue_usingBlock(
+            Some(NSApplicationDidResignActiveNotification),
+            None,
+            Some(&queue),
+            &inactive_block,
         );
     }
 }
@@ -271,7 +294,10 @@ fn on_home_pressed(app: Arc<AppHandle>) {
         *last = Some(Instant::now());
 
         let was_focused = crate::commands::window::is_orbit_focused(&handle);
-        crate::commands::window::focus_orbit_window(&handle);
+        if !was_focused {
+            super::game_focus::cancel_pending_focus();
+            crate::commands::window::focus_orbit_window(&handle);
+        }
         let _ = handle.emit(
             "controller-home-pressed",
             serde_json::json!({ "wasFocused": was_focused }),

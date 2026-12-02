@@ -319,16 +319,16 @@ fn stay_awake(playing: bool, lending: bool) -> bool {
     playing && !lending
 }
 
-/// What the reader does with a report: menus get the whole pad; while a game
-/// plays they get nothing and Guide still brings Orbit back.
+/// The reader sends menu input while Orbit has the screen and still checks
+/// Guide while the game has focus.
 #[derive(Debug, PartialEq, Eq)]
 enum Route {
     Menus,
     GuideOnly,
 }
 
-fn route(game_running: bool) -> Route {
-    if game_running {
+fn route(game_running: bool, orbit_active: bool) -> Route {
+    if game_running && !orbit_active {
         Route::GuideOnly
     } else {
         Route::Menus
@@ -435,7 +435,7 @@ fn run(app: &AppHandle, context: &rusb::Context) {
     let mut guide_down = false;
     let mut last_tick = Instant::now();
     let mut buf = [0u8; 64];
-    // The menus were told about the pad (cleared while a game plays).
+    // Whether the menus have seen the pad on the current foreground visit.
     let mut shown = false;
     let mut failing_since: Option<Instant> = None;
     let mut awake: Option<super::app_nap::Awake> = None;
@@ -443,7 +443,8 @@ fn run(app: &AppHandle, context: &rusb::Context) {
         // A local game, not a cloud stream: Orbit's own player reads the pad
         // through the menus' path (`native-gamepad`).
         let playing = crate::modules::launching::use_cases::game_activity::local_session();
-        let lending = lent();
+        let orbit_active = super::controller_home::orbit_active();
+        let lending = lent() && (!playing || !orbit_active);
         let keep_awake = stay_awake(playing, lending);
         if keep_awake != awake.is_some() {
             awake = keep_awake.then(|| super::app_nap::hold("A game is reading its controller"));
@@ -477,7 +478,7 @@ fn run(app: &AppHandle, context: &rusb::Context) {
             last_tick = Instant::now();
             continue;
         };
-        let menus = route(playing) == Route::Menus;
+        let menus = route(playing, orbit_active) == Route::Menus;
         if !menus && shown {
             // The game has the screen: the menus must not move underneath it.
             last = None;
@@ -515,7 +516,7 @@ fn run(app: &AppHandle, context: &rusb::Context) {
                 let since = *failing_since.get_or_insert(now);
                 let failing_for = now.duration_since(since);
                 if read_failure(&err, failing_for) == Failure::Retry {
-                    feed.interrupt_input(&mut raw, playing, failing_for);
+                    feed.interrupt_input(&mut raw, playing && !lent(), failing_for);
                     if err == rusb::Error::Pipe {
                         let _ = open.handle.clear_halt(open.endpoint);
                     }
@@ -537,8 +538,14 @@ fn run(app: &AppHandle, context: &rusb::Context) {
                 continue;
             }
         }
-        // The game sees the pad only while it plays; the menus never do.
-        feed.show((!menus).then(|| raw.unwrap_or(BridgeState::NEUTRAL)));
+        // Keep the game's controller slot attached while Orbit's menus are open.
+        feed.show((playing && !lent()).then(|| {
+            if menus {
+                BridgeState::NEUTRAL
+            } else {
+                raw.unwrap_or(BridgeState::NEUTRAL)
+            }
+        }));
         feed.play_rumble(open);
         let now = Instant::now();
         let dt_ms = (now.duration_since(last_tick).as_secs_f32() * 1000.0).min(32.0);
@@ -623,8 +630,9 @@ mod tests {
         // Regression: Wine's libusb SDL claimed the 2.4 GHz dongle, its Steam
         // opened Big Picture, and the menus lost the pad. Orbit keeps it; a
         // game only silences the menus, Guide still goes Home.
-        assert_eq!(route(false), Route::Menus);
-        assert_eq!(route(true), Route::GuideOnly);
+        assert_eq!(route(false, false), Route::Menus);
+        assert_eq!(route(true, false), Route::GuideOnly);
+        assert_eq!(route(true, true), Route::Menus);
         assert!(!lent(), "a running Windows game does not lend the pad");
     }
 

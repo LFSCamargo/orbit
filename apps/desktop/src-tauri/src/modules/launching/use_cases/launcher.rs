@@ -309,11 +309,13 @@ mod tests {
 
     #[test]
     fn rejects_custom_command_and_unsafe_urls_and_paths() {
-        assert!(validate_launch_configuration(&LaunchConfiguration::CustomCommand {
-            executable: "/bin/sh".into(),
-            arguments: vec!["-c".into(), "id".into()],
-        })
-        .is_err());
+        assert!(
+            validate_launch_configuration(&LaunchConfiguration::CustomCommand {
+                executable: "/bin/sh".into(),
+                arguments: vec!["-c".into(), "id".into()],
+            })
+            .is_err()
+        );
 
         assert!(validate_open_url("file:///etc/passwd").is_err());
         assert!(validate_open_url("smb://evil/share").is_err());
@@ -322,31 +324,41 @@ mod tests {
         assert!(validate_open_url("https://www.xbox.com/play").is_ok());
         assert!(validate_open_url("steam://rungameid/12345").is_ok());
 
-        assert!(validate_launch_configuration(&LaunchConfiguration::OpenApplication {
-            application_path: "/bin/sh".into(),
-            arguments: None,
-        })
-        .is_err());
-        assert!(validate_launch_configuration(&LaunchConfiguration::OpenApplication {
-            application_path: "/Applications/../Evil.app".into(),
-            arguments: None,
-        })
-        .is_err());
-        assert!(validate_launch_configuration(&LaunchConfiguration::OpenApplication {
-            application_path: "/Applications/Game.app".into(),
-            arguments: Some(vec!["--fullscreen".into()]),
-        })
-        .is_ok());
+        assert!(
+            validate_launch_configuration(&LaunchConfiguration::OpenApplication {
+                application_path: "/bin/sh".into(),
+                arguments: None,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_launch_configuration(&LaunchConfiguration::OpenApplication {
+                application_path: "/Applications/../Evil.app".into(),
+                arguments: None,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_launch_configuration(&LaunchConfiguration::OpenApplication {
+                application_path: "/Applications/Game.app".into(),
+                arguments: Some(vec!["--fullscreen".into()]),
+            })
+            .is_ok()
+        );
 
-        assert!(validate_launch_configuration(&LaunchConfiguration::OpenFile {
-            file_path: "/tmp/pwn.command".into(),
-            application_path: None,
-        })
-        .is_err());
-        assert!(validate_launch_configuration(&LaunchConfiguration::OpenFile {
-            file_path: "/Games/Zelda.nsp".into(),
-            application_path: Some("/Applications/Astris.app".into()),
-        })
-        .is_ok());
+        assert!(
+            validate_launch_configuration(&LaunchConfiguration::OpenFile {
+                file_path: "/tmp/pwn.command".into(),
+                application_path: None,
+            })
+            .is_err()
+        );
+        assert!(
+            validate_launch_configuration(&LaunchConfiguration::OpenFile {
+                file_path: "/Games/Zelda.nsp".into(),
+                application_path: Some("/Applications/Astris.app".into()),
+            })
+            .is_ok()
+        );
     }
 }

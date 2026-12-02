@@ -29,7 +29,12 @@ pub struct SessionManager {
 }
 
 struct TrackedSession {
+    _session_lock: std::fs::File,
     session: GameSession,
+    #[cfg(target_os = "macos")]
+    focus_target: Option<crate::platform::macos::game_focus::GameTarget>,
+    #[cfg(target_os = "macos")]
+    display_fit: Option<crate::platform::macos::display_fit::DisplayFit>,
     runtime: Option<Box<dyn RuntimeProcess>>,
     /// The client a hosted session runs in (the game container's Steam). It
     /// stays logged on after the session, so a relaunch skips its startup.
@@ -70,6 +75,28 @@ impl SessionManager {
             .map(|tracked| tracked.session.clone())
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn active_focus_target(
+        &self,
+    ) -> Option<(String, crate::platform::macos::game_focus::GameTarget)> {
+        let active = self.active.lock();
+        let tracked = active.as_ref().filter(|tracked| !tracked.stopping)?;
+        Some((tracked.session.id.clone(), tracked.focus_target.clone()?))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn set_game_display_visible(&self, session_id: Option<&str>, visible: bool) {
+        let mut active = self.active.lock();
+        let fit = active
+            .as_mut()
+            .filter(|tracked| !visible || !tracked.stopping)
+            .filter(|tracked| session_id.is_none_or(|id| tracked.session.id == id))
+            .and_then(|tracked| tracked.display_fit.as_mut());
+        if let Some(fit) = fit {
+            fit.set_active(visible);
+        }
+    }
+
     pub fn launch_game(
         &self,
         app: &AppHandle,
@@ -95,6 +122,7 @@ impl SessionManager {
             bail!("A game session is already active");
         }
 
+        let session_lock = super::session_lock::acquire(&crate::utils::paths::app_data_dir())?;
         let tracking = registry::adapter(&game.provider).process_tracking();
         let preexisting_pids = match tracking {
             Some(tracking) if tracking.app_is_game => {
@@ -106,7 +134,11 @@ impl SessionManager {
         let ctx = LaunchContext::from_app(app);
         let steps = LaunchSteps::new(app, game);
 
+        #[cfg(target_os = "macos")]
+        let launch_started = std::time::SystemTime::now();
         let mut host: Option<SessionHost> = None;
+        #[cfg(target_os = "macos")]
+        let mut display_fit = None;
         let result = match &game.launch_config {
             crate::models::LaunchConfiguration::Wine { profile } => {
                 steps.step("resolve");
@@ -115,31 +147,39 @@ impl SessionManager {
                 match crate::modules::compatibility::adapters::wine::settings::resolve_profile(
                     repo, &profile,
                 ) {
-                    Ok(resolved) => match registry::adapter(&game.provider).wine_host(game) {
-                        Some(wine_host) => wine_host
-                            .launch(
-                                WineLaunch {
-                                    app,
-                                    repo,
-                                    game,
-                                    profile: resolved,
-                                    cancel: &self.cancel,
-                                },
-                                &steps,
-                            )
-                            .map(|hosted| {
-                                host = Some(hosted.host);
-                                hosted.process
-                            }),
-                        None => crate::modules::compatibility::structs::adapters::WineAdapter
-                            .launch_with_progress(
-                                &resolved,
-                                &game.id,
-                                &crate::modules::compatibility::adapters::wine::root(),
-                                &self.cancel,
-                                &mut |step| steps.step(step),
-                            ),
-                    },
+                    Ok(resolved) => {
+                        #[cfg(target_os = "macos")]
+                        let resolved = {
+                            let mut resolved = resolved;
+                            display_fit = ctx.configure_wine_display(app, game, &mut resolved);
+                            resolved
+                        };
+                        match registry::adapter(&game.provider).wine_host(game) {
+                            Some(wine_host) => wine_host
+                                .launch(
+                                    WineLaunch {
+                                        app,
+                                        repo,
+                                        game,
+                                        profile: resolved,
+                                        cancel: &self.cancel,
+                                    },
+                                    &steps,
+                                )
+                                .map(|hosted| {
+                                    host = Some(hosted.host);
+                                    hosted.process
+                                }),
+                            None => crate::modules::compatibility::structs::adapters::WineAdapter
+                                .launch_with_progress(
+                                    &resolved,
+                                    &game.id,
+                                    &crate::modules::compatibility::adapters::wine::root(),
+                                    &self.cancel,
+                                    &mut |step| steps.step(step),
+                                ),
+                        }
+                    }
                     Err(error) => {
                         steps.mark("graphics");
                         Err(error)
@@ -192,7 +232,13 @@ impl SessionManager {
             duration_seconds: None,
         };
 
-        let wine_session = runtime.is_some();
+        #[cfg(target_os = "macos")]
+        let focus_target = crate::platform::macos::game_focus::GameTarget::from_launch(
+            &game.launch_config,
+            launch_started,
+            pid,
+            tracking.is_some_and(|tracking| tracking.app_is_game),
+        );
         if let Err(error) = repo.record_play_start(&session) {
             crate::platform::macos::take_back_xinput_pads();
             if let Some(handle) = runtime.as_mut() {
@@ -207,7 +253,12 @@ impl SessionManager {
             return Err(error);
         }
         *self.active.lock() = Some(TrackedSession {
+            _session_lock: session_lock,
             session: session.clone(),
+            #[cfg(target_os = "macos")]
+            focus_target: focus_target.clone(),
+            #[cfg(target_os = "macos")]
+            display_fit,
             runtime,
             host,
             stopping: false,
@@ -216,11 +267,17 @@ impl SessionManager {
         steps.step("running");
         let _ = app.emit("game-session-started", &session);
         super::game_activity::set_running(true);
-        if wine_session {
-            focus_game(app.clone(), session.id.clone());
-        } else {
-            defer_minimize_orbit(app.clone(), session.id.clone());
+        #[cfg(target_os = "macos")]
+        match focus_target {
+            Some(target) => crate::platform::macos::game_focus::focus_game_when_ready(
+                app.clone(),
+                session.id.clone(),
+                target,
+            ),
+            None => defer_minimize_orbit(app.clone(), session.id.clone()),
         }
+        #[cfg(not(target_os = "macos"))]
+        defer_minimize_orbit(app.clone(), session.id.clone());
 
         spawn_monitor(app.clone(), session.id.clone());
 
@@ -274,6 +331,8 @@ impl SessionManager {
             .lock()
             .take()
             .ok_or_else(|| anyhow::anyhow!("No active session"))?;
+        #[cfg(target_os = "macos")]
+        drop(tracked.display_fit);
 
         let ended = finalize_session(tracked.session, SessionStopReason::UserStopped, None);
         repo.record_play_end(&ended)?;
@@ -300,6 +359,8 @@ impl SessionManager {
         };
 
         if let Some(tracked) = tracked {
+            #[cfg(target_os = "macos")]
+            drop(tracked.display_fit);
             let ended =
                 finalize_session(tracked.session, SessionStopReason::ProcessExited, exit_code);
             let _ = repo.record_play_end(&ended);
@@ -388,24 +449,6 @@ fn detect_new_pid(tracking: Option<ProcessTracking>, preexisting: &[u32]) -> Opt
         .or_else(|| preexisting.first().copied())
 }
 
-/// Wine games: wait for the game's own window, then hide Orbit and activate it.
-fn focus_game(app: AppHandle, session_id: String) {
-    #[cfg(target_os = "macos")]
-    crate::platform::macos::game_focus::focus_game_when_ready(
-        app.clone(),
-        std::time::SystemTime::now(),
-        Duration::from_secs(180),
-        move || {
-            app.state::<AppState>()
-                .sessions
-                .get_active()
-                .is_some_and(|session| session.id == session_id)
-        },
-    );
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, session_id);
-}
-
 fn defer_minimize_orbit(app: AppHandle, session_id: String) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(1600));
@@ -431,7 +474,7 @@ fn after_session(app: &AppHandle, host: Option<&SessionHost>) {
 }
 
 fn show_orbit(app: &AppHandle) {
-    // Wine sessions hide the whole app (see `focus_game`).
+    // The macOS handoff hides the whole app.
     #[cfg(target_os = "macos")]
     let _ = app.show();
     if let Some(window) = app.get_webview_window("main") {

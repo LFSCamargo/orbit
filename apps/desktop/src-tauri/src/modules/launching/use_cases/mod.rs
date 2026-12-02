@@ -10,3 +10,5 @@ pub mod progress;
 pub mod screen_placement;
 pub mod session;
 pub mod shader_cache;
+
+mod session_lock;

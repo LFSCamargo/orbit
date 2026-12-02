@@ -127,10 +127,8 @@ fn restored_environment_scoped(
         .filter_map(|(key, value)| {
             let bytes = key.as_bytes();
             match bytes.strip_prefix(CARRY.as_bytes()) {
-                Some(b"DYLD_INSERT_LIBRARIES") => {
-                    is_allowed_dyld_insert(&value, allowed_dyld_root)
-                        .then(|| (OsString::from("DYLD_INSERT_LIBRARIES"), value))
-                }
+                Some(b"DYLD_INSERT_LIBRARIES") => is_allowed_dyld_insert(&value, allowed_dyld_root)
+                    .then(|| (OsString::from("DYLD_INSERT_LIBRARIES"), value)),
                 Some(name) if name.starts_with(b"DYLD_") => {
                     Some((OsString::from_vec(name.to_vec()), value))
                 }

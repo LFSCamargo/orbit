@@ -3,6 +3,7 @@ mod app_nap;
 mod app_window;
 mod controller_home;
 pub mod detached_spawn;
+pub(crate) mod display_fit;
 pub mod game_focus;
 mod native_pads;
 mod pad_bridge;

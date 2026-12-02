@@ -95,12 +95,13 @@ end run"#;
 
 fn valid_process_name(name: &str) -> bool {
     let trimmed = name.trim();
-    !trimmed.is_empty()
-        && trimmed.len() <= 255
-        && !trimmed.chars().any(|c| c.is_control())
+    !trimmed.is_empty() && trimmed.len() <= 255 && !trimmed.chars().any(|c| c.is_control())
 }
 
-fn build_fullscreen_command(process_name: &str, placement: &OrbitScreenPlacement) -> Result<Command> {
+fn build_fullscreen_command(
+    process_name: &str,
+    placement: &OrbitScreenPlacement,
+) -> Result<Command> {
     if !valid_process_name(process_name) {
         anyhow::bail!("Invalid process name for fullscreen watcher");
     }
@@ -162,7 +163,10 @@ mod tests {
         };
         let injected = r#"Game" & (do shell script "id") & ""#;
         let cmd = build_fullscreen_command(injected, &placement).expect("builds command");
-        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert_eq!(args[0], "-e");
         assert!(!args[1].contains("do shell script"));
         assert_eq!(args[2], "--");

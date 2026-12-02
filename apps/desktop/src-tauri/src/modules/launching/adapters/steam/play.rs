@@ -222,10 +222,9 @@ pub fn start_title(
     if let Some(dir) = Path::new(&profile.executable).parent() {
         crate::modules::launching::use_cases::fixes::apply(app_id, dir);
     }
-    // Every title: the shaders earlier runs compiled are in memory, with a
-    // progress bar in Orbit, before the game process exists.
     crate::modules::launching::use_cases::shader_cache::prepare_for_menu(
-        Path::new(&profile.executable),
+        &prepared.executable,
+        &prepared.prefix,
         cancel,
         progress,
     );

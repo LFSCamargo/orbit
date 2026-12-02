@@ -7,11 +7,12 @@
 //! runs left, before the game process exists: D3DMetal's translated shaders
 //! (`<user cache>/d3dm/<exe>/shaders.cache`) and Metal's compiled pipelines for
 //! Orbit Wine (`<user cache>/com.orbit.wine/com.apple.metal`). Every container
-//! title reads them once, sequentially, before spawn, so its menu's lookups hit
+//! title on the compatibility volume reads them before spawn, so its lookups hit
 //! memory instead of the disk. Bounded by `BUDGET`; symlinks are never
 //! followed; Cancel stops it; unavailable caches are skipped.
 use std::fs;
 use std::io::Read;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -151,10 +152,23 @@ fn user_cache_dir() -> Option<PathBuf> {
 /// Shown when no earlier run left a cache: the game compiles them itself.
 pub const FIRST_RUN: &str = "No compiled shaders yet: the game compiles them on its first start";
 
-/// Called on the launch worker before the game starts, for every container
-/// title. The UI stays responsive; Cancel stops it.
-pub fn prepare_for_menu(executable: &Path, cancel: &AtomicBool, progress: &mut impl FnMut(&str)) {
-    warm_for(user_cache_dir().as_deref(), executable, cancel, progress);
+/// Skip optional preload for installs on a separate volume. The game can start
+/// reading its files immediately and load its own shader cache as needed.
+pub fn prepare_for_menu(
+    executable: &Path,
+    prefix: &Path,
+    cancel: &AtomicBool,
+    progress: &mut impl FnMut(&str),
+) {
+    let device = |path: &Path| fs::metadata(path).ok().map(|metadata| metadata.dev());
+    if preload_on_game_volume(device(executable), device(prefix)) {
+        warm_for(user_cache_dir().as_deref(), executable, cancel, progress);
+    }
+}
+
+fn preload_on_game_volume(game: Option<u64>, prefix: Option<u64>) -> bool {
+    game.zip(prefix)
+        .is_some_and(|(game, prefix)| game == prefix)
 }
 
 /// `prepare_for_menu` with the user cache directory given. Returns the bytes read.
@@ -190,6 +204,13 @@ mod tests {
 
     fn warm(dirs: &[PathBuf], budget: u64, cancel: &AtomicBool) -> u64 {
         warm_with_progress(dirs, budget, cancel, |_| {})
+    }
+
+    #[test]
+    fn a_separate_game_volume_skips_blocking_shader_preload() {
+        assert!(!preload_on_game_volume(Some(10), Some(20)));
+        assert!(preload_on_game_volume(Some(10), Some(10)));
+        assert!(!preload_on_game_volume(None, Some(10)));
     }
 
     #[test]
