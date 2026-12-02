@@ -11,96 +11,50 @@
 //! owner, an existing resource fork, a file that changed meanwhile, poor
 //! savings) leaves the file untouched. Compression uses Apple's
 //! `libcompression`, so no third-party codec ships with Orbit.
+pub use crate::modules::compression::adapters::common::Encoder;
+use crate::modules::compression::adapters::common::{
+    c_path, check, create_temp, eligible_path, finish_metadata, open_nofollow, read_full,
+    unchanged, TransferProgress, BLOCK, KEEP_RATIO,
+};
 use crate::modules::compression::ports::codec::Codec;
 use crate::modules::compression::ports::codec::CodecWorker;
 use crate::modules::compression::structs::adapters::{Afsc, AfscWorker};
 pub use crate::modules::compression::structs::ports::Outcome;
 use std::ffi::{CStr, CString};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::os::macos::fs::MetadataExt as MacMetadataExt;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
-/// decmpfs compresses in 64 KiB blocks.
-const BLOCK: usize = 0x10000;
 const DECMPFS: &CStr = c"com.apple.decmpfs";
 const RESOURCE_FORK: &CStr = c"com.apple.ResourceFork";
 const MAGIC: &[u8; 4] = b"fpmc";
 /// LZFSE blocks in the resource fork.
 const LZFSE_RESOURCE_FORK: u32 = 12;
-const COMPRESSION_LZFSE: u32 = 0x801;
 /// Smaller files save nothing on 4 KiB allocation blocks.
 pub const MIN_SIZE: u64 = 16 * 1024;
 /// Resource-fork offsets are 32-bit.
 const MAX_SIZE: u64 = 3 * 1024 * 1024 * 1024;
-/// A file is kept compressed only when it saves at least 5%.
-const KEEP_RATIO: f64 = 0.95;
 pub const TEMP_SUFFIX: &str = ".orbit-afsc";
 const XATTR_LIST_LIMIT: usize = 64 * 1024;
 const XATTR_VALUE_LIMIT: usize = 16 * 1024 * 1024;
-
-#[link(name = "compression")]
-extern "C" {
-    fn compression_encode_scratch_buffer_size(algorithm: u32) -> usize;
-    fn compression_encode_buffer(
-        dst: *mut u8,
-        dst_size: usize,
-        src: *const u8,
-        src_size: usize,
-        scratch: *mut libc::c_void,
-        algorithm: u32,
-    ) -> usize;
-}
 
 pub fn is_compressed(meta: &fs::Metadata) -> bool {
     meta.st_flags() & libc::UF_COMPRESSED != 0
 }
 
+pub fn is_scratch(file_name: &str) -> bool {
+    file_name.starts_with('.') && file_name.ends_with(TEMP_SUFFIX)
+}
+
 /// Bytes the file takes on disk (compressed files count their resource fork).
 pub fn allocated(meta: &fs::Metadata) -> u64 {
     meta.blocks().saturating_mul(512)
-}
-
-/// LZFSE encoder with its scratch buffer, one per worker thread.
-pub struct Encoder {
-    scratch: Vec<u8>,
-    out: Vec<u8>,
-}
-
-impl Default for Encoder {
-    fn default() -> Self {
-        // SAFETY: a pure query of libcompression.
-        let size = unsafe { compression_encode_scratch_buffer_size(COMPRESSION_LZFSE) };
-        Self {
-            scratch: vec![0; size.max(1)],
-            out: vec![0; BLOCK + 4096],
-        }
-    }
-}
-
-impl Encoder {
-    /// One compressed block, or None when libcompression could not encode it.
-    pub fn block(&mut self, src: &[u8]) -> Option<&[u8]> {
-        if src.is_empty() || src.len() > BLOCK {
-            return None;
-        }
-        // SAFETY: `out` holds `out.len()` writable bytes, `src` is a valid slice
-        // and `scratch` is the size libcompression asked for.
-        let written = unsafe {
-            compression_encode_buffer(
-                self.out.as_mut_ptr(),
-                self.out.len(),
-                src.as_ptr(),
-                src.len(),
-                self.scratch.as_mut_ptr().cast(),
-                COMPRESSION_LZFSE,
-            )
-        };
-        (written > 0).then(|| &self.out[..written])
-    }
 }
 
 /// The decmpfs header: magic, type, uncompressed size, little-endian.
@@ -118,18 +72,6 @@ pub fn offset_table(offsets: &[u32]) -> Vec<u8> {
         .iter()
         .flat_map(|offset| offset.to_le_bytes())
         .collect()
-}
-
-fn c_path(path: &Path) -> io::Result<CString> {
-    CString::new(path.as_os_str().as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
-}
-
-fn check(rc: libc::c_int) -> io::Result<()> {
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
 }
 
 fn write_fork(file: &File, data: &[u8], position: u64) -> io::Result<()> {
@@ -254,112 +196,62 @@ fn copy_xattrs(source: &CStr, target: &File) -> io::Result<()> {
     Ok(())
 }
 
-/// Mode, flags and times of `meta` on `file`; `flags` replaces the original ones.
-fn finish_metadata(file: &File, meta: &fs::Metadata, flags: u32) -> io::Result<()> {
-    let fd = file.as_raw_fd();
-    // SAFETY: valid fd; mode is masked to plain rwx permission bits (never setuid/setgid/sticky).
-    check(unsafe { libc::fchmod(fd, (meta.mode() & 0o0777) as libc::mode_t) })?;
-    // SAFETY: valid fd.
-    check(unsafe { libc::fchflags(fd, flags) })?;
-    let times = [
-        libc::timespec {
-            tv_sec: meta.atime(),
-            tv_nsec: meta.atime_nsec(),
-        },
-        libc::timespec {
-            tv_sec: meta.mtime(),
-            tv_nsec: meta.mtime_nsec(),
-        },
-    ];
-    // SAFETY: valid fd and a two-element timespec array.
-    check(unsafe { libc::futimens(fd, times.as_ptr()) })
-}
-
+#[cfg(test)]
 pub fn temp_path(path: &Path) -> Option<PathBuf> {
-    let name = path.file_name()?.to_str()?;
-    Some(path.with_file_name(format!(".{name}{TEMP_SUFFIX}")))
+    crate::modules::compression::adapters::common::temp_path(path, TEMP_SUFFIX)
 }
 
-/// Removes the temp file unless the rename consumed it.
-struct TempGuard(Option<PathBuf>);
-
-impl Drop for TempGuard {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = fs::remove_file(path);
-        }
-    }
+enum ContentVerify {
+    Matches,
+    Mismatch,
+    Cancelled,
 }
 
-fn create_temp(path: &Path) -> io::Result<(File, TempGuard)> {
-    let temp = temp_path(path).ok_or(io::ErrorKind::InvalidInput)?;
-    if fs::symlink_metadata(&temp).is_ok_and(|meta| meta.is_file()) {
-        fs::remove_file(&temp)?;
-    }
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temp)?;
-    Ok((file, TempGuard(Some(temp))))
-}
-
-/// Same file still there: same inode, size and modification time.
-fn unchanged(path: &Path, before: &fs::Metadata) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|now| {
-        now.ino() == before.ino()
-            && now.len() == before.len()
-            && now.mtime() == before.mtime()
-            && now.mtime_nsec() == before.mtime_nsec()
-    })
-}
-
-fn open_nofollow(path: &Path) -> io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-}
-
-fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+fn same_content(
+    a: &Path,
+    b: &Path,
+    progress: &mut TransferProgress<'_>,
+) -> io::Result<ContentVerify> {
     let (mut a, mut b) = (open_nofollow(a)?, open_nofollow(b)?);
     let (mut left, mut right) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
     loop {
+        if progress.cancelled() {
+            return Ok(ContentVerify::Cancelled);
+        }
         let n = read_full(&mut a, &mut left)?;
         let m = read_full(&mut b, &mut right)?;
         if n != m || left[..n] != right[..m] {
-            return Ok(false);
+            return Ok(ContentVerify::Mismatch);
         }
         if n == 0 {
-            return Ok(true);
+            return Ok(ContentVerify::Matches);
         }
+        progress.advance((n / 2) as u64);
     }
-}
-
-fn read_full(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
-    let mut filled = 0;
-    while filled < buf.len() {
-        match file.read(&mut buf[filled..]) {
-            Ok(0) => break,
-            Ok(n) => filled += n,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Ok(filled)
-}
-
-/// Files Orbit may rewrite: regular, single-link, owned by this user.
-fn eligible(meta: &fs::Metadata) -> bool {
-    // SAFETY: geteuid never fails.
-    meta.is_file() && meta.nlink() == 1 && meta.uid() == unsafe { libc::geteuid() }
 }
 
 /// Compresses one file in place. O(size).
 pub fn compress(path: &Path, encoder: &mut Encoder) -> io::Result<Outcome> {
+    compress_with(path, encoder, &AtomicBool::new(false), &mut |_| {})
+}
+
+/// Compresses one file in place with mid-file progress reporting and cancellation. O(size).
+pub fn compress_with(
+    path: &Path,
+    encoder: &mut Encoder,
+    cancel: &AtomicBool,
+    on_bytes: &mut dyn FnMut(u64),
+) -> io::Result<Outcome> {
+    let mut progress = TransferProgress::new(cancel, on_bytes);
+    if progress.cancelled() {
+        return Ok(Outcome::Skipped);
+    }
     let meta = fs::symlink_metadata(path)?;
-    if !eligible(&meta) || is_compressed(&meta) || meta.len() < MIN_SIZE || meta.len() > MAX_SIZE {
+    if !eligible_path(path, &meta)
+        || is_compressed(&meta)
+        || meta.len() < MIN_SIZE
+        || meta.len() > MAX_SIZE
+    {
         return Ok(Outcome::Skipped);
     }
     let c_source = c_path(path)?;
@@ -367,10 +259,10 @@ pub fn compress(path: &Path, encoder: &mut Encoder) -> io::Result<Outcome> {
         return Ok(Outcome::Skipped);
     }
     let mut source = open_nofollow(path)?;
-    if !eligible(&source.metadata()?) {
+    if !eligible_path(path, &source.metadata()?) {
         return Ok(Outcome::Skipped);
     }
-    let (temp, mut guard) = create_temp(path)?;
+    let (temp, mut guard) = create_temp(path, TEMP_SUFFIX)?;
     let blocks = meta.len().div_ceil(BLOCK as u64);
     let mut position = (blocks + 1) * 4;
     let limit = (meta.len() as f64 * KEEP_RATIO) as u64;
@@ -378,6 +270,9 @@ pub fn compress(path: &Path, encoder: &mut Encoder) -> io::Result<Outcome> {
     let mut buffer = vec![0u8; BLOCK];
     let mut total = 0u64;
     loop {
+        if progress.cancelled() {
+            return Ok(Outcome::Skipped);
+        }
         let read = read_full(&mut source, &mut buffer)?;
         if read == 0 {
             break;
@@ -392,6 +287,7 @@ pub fn compress(path: &Path, encoder: &mut Encoder) -> io::Result<Outcome> {
         if position > limit {
             return Ok(Outcome::Skipped);
         }
+        progress.advance((read / 2) as u64);
     }
     if total != meta.len() || offsets.len() as u64 != blocks {
         return Ok(Outcome::Skipped);
@@ -400,16 +296,27 @@ pub fn compress(path: &Path, encoder: &mut Encoder) -> io::Result<Outcome> {
     write_fork(&temp, &offset_table(&offsets), 0)?;
     copy_xattrs(&c_source, &temp)?;
     set_xattr(&temp, DECMPFS, &decmpfs_header(meta.len()))?;
-    finish_metadata(&temp, &meta, meta.st_flags() | libc::UF_COMPRESSED)?;
+    finish_metadata(&temp, &meta, Some(meta.st_flags() | libc::UF_COMPRESSED))?;
     drop(temp);
     let temp_path = guard.0.clone().ok_or(io::ErrorKind::NotFound)?;
     let written = fs::symlink_metadata(&temp_path)?;
-    if !is_compressed(&written) || written.len() != meta.len() || !same_content(path, &temp_path)? {
+    if !is_compressed(&written) || written.len() != meta.len() {
         return Err(io::Error::other(format!(
             "{} did not verify after compression",
             path.display()
         )));
     }
+    match same_content(path, &temp_path, &mut progress)? {
+        ContentVerify::Matches => {}
+        ContentVerify::Cancelled => return Ok(Outcome::Skipped),
+        ContentVerify::Mismatch => {
+            return Err(io::Error::other(format!(
+                "{} did not verify after compression",
+                path.display()
+            )));
+        }
+    }
+    progress.flush();
     if !unchanged(path, &meta) {
         return Ok(Outcome::Skipped);
     }
@@ -423,17 +330,44 @@ pub fn compress(path: &Path, encoder: &mut Encoder) -> io::Result<Outcome> {
 
 /// Stores one compressed file uncompressed again. O(size).
 pub fn decompress(path: &Path) -> io::Result<Outcome> {
+    decompress_with(path, &AtomicBool::new(false), &mut |_| {})
+}
+
+/// Stores one compressed file uncompressed again with mid-file progress reporting and cancellation. O(size).
+pub fn decompress_with(
+    path: &Path,
+    cancel: &AtomicBool,
+    on_bytes: &mut dyn FnMut(u64),
+) -> io::Result<Outcome> {
+    let mut progress = TransferProgress::new(cancel, on_bytes);
+    if progress.cancelled() {
+        return Ok(Outcome::Skipped);
+    }
     let meta = fs::symlink_metadata(path)?;
-    if !eligible(&meta) || !is_compressed(&meta) {
+    if !eligible_path(path, &meta) || !is_compressed(&meta) {
         return Ok(Outcome::Skipped);
     }
     let c_source = c_path(path)?;
     let mut source = open_nofollow(path)?;
-    if !eligible(&source.metadata()?) {
+    if !eligible_path(path, &source.metadata()?) {
         return Ok(Outcome::Skipped);
     }
-    let (mut temp, mut guard) = create_temp(path)?;
-    let copied = io::copy(&mut source, &mut temp)?;
+    let (mut temp, mut guard) = create_temp(path, TEMP_SUFFIX)?;
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut copied = 0u64;
+    loop {
+        if progress.cancelled() {
+            return Ok(Outcome::Skipped);
+        }
+        let read = read_full(&mut source, &mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        temp.write_all(&buffer[..read])?;
+        copied += read as u64;
+        progress.advance(read as u64);
+    }
+    progress.flush();
     temp.flush()?;
     if copied != meta.len() {
         return Err(io::Error::other(format!(
@@ -442,12 +376,12 @@ pub fn decompress(path: &Path) -> io::Result<Outcome> {
         )));
     }
     copy_xattrs(&c_source, &temp)?;
-    finish_metadata(&temp, &meta, meta.st_flags() & !libc::UF_COMPRESSED)?;
+    finish_metadata(&temp, &meta, Some(meta.st_flags() & !libc::UF_COMPRESSED))?;
     drop(temp);
-    let temp_path = guard.0.clone().ok_or(io::ErrorKind::NotFound)?;
     if !unchanged(path, &meta) {
         return Ok(Outcome::Skipped);
     }
+    let temp_path = guard.0.clone().ok_or(io::ErrorKind::NotFound)?;
     let written = fs::symlink_metadata(&temp_path)?;
     fs::rename(&temp_path, path)?;
     guard.0 = None;
@@ -463,7 +397,7 @@ impl Codec for Afsc {
     }
 
     fn is_scratch(&self, file_name: &str) -> bool {
-        file_name.starts_with('.') && file_name.ends_with(TEMP_SUFFIX)
+        is_scratch(file_name)
     }
 
     fn worker(&self) -> Box<dyn CodecWorker> {
@@ -479,10 +413,28 @@ impl CodecWorker for AfscWorker {
     fn decompress(&mut self, path: &Path) -> io::Result<Outcome> {
         decompress(path)
     }
+
+    fn compress_with(
+        &mut self,
+        path: &Path,
+        cancel: &AtomicBool,
+        on_bytes: &mut dyn FnMut(u64),
+    ) -> io::Result<Outcome> {
+        compress_with(path, &mut self.0, cancel, on_bytes)
+    }
+
+    fn decompress_with(
+        &mut self,
+        path: &Path,
+        cancel: &AtomicBool,
+        on_bytes: &mut dyn FnMut(u64),
+    ) -> io::Result<Outcome> {
+        decompress_with(path, cancel, on_bytes)
+    }
 }
 
 /// Whether the volume holding `path` supports decmpfs compression.
-fn volume_supported(path: &Path) -> bool {
+pub fn volume_supported(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return false;
@@ -496,7 +448,7 @@ fn volume_supported(path: &Path) -> bool {
     let stats = unsafe { stats.assume_init() };
     // SAFETY: f_fstypename is NUL-terminated by the kernel.
     let kind = unsafe { std::ffi::CStr::from_ptr(stats.f_fstypename.as_ptr()) };
-    matches!(kind.to_bytes(), b"apfs" | b"hfs")
+    kind.to_bytes() == b"apfs"
 }
 
 #[cfg(test)]

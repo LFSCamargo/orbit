@@ -1,4 +1,4 @@
-/** Settings → Storage game compression, and the job applying it. */
+/** Per-game compression tracking and active progress. */
 export interface CompressionStatus {
   enabled: boolean
   running: boolean
@@ -13,4 +13,15 @@ export interface CompressionStatus {
   savedBytes: number
   skippedGames: number
   error: string | null
+  /** Canonical install roots currently tracked as compressed. */
+  compressedRoots?: string[]
+}
+
+export interface CompressionTarget {
+  root: string
+  compressed: boolean
+  codec: 'apfs'
+  filesystemIndependent: boolean
+  ready?: boolean
+  setupHint?: string | null
 }

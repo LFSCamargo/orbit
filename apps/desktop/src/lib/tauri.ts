@@ -20,7 +20,7 @@ import type {
   UninstallReport,
 } from '@/types/downloads'
 import type { StorageOverview } from '@/types/storage'
-import type { CompressionStatus } from '@/types/compression'
+import type { CompressionStatus, CompressionTarget } from '@/types/compression'
 import type { InstallSize } from '@/types/library'
 import type { AppIconState } from '@/types/appIcon'
 async function run<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -584,9 +584,19 @@ export async function getGameCompression(): Promise<CompressionStatus> {
   return run('get_game_compression')
 }
 
-/** Compresses (or decompresses) every installed game; progress arrives as `game-compression-progress`. */
-export async function setGameCompression(enabled: boolean): Promise<CompressionStatus> {
-  return run('set_game_compression', { enabled })
+/** Queues compression or decompression for one specific installed game folder. */
+export async function setGameFolderCompression(
+  path: string,
+  enabled: boolean,
+): Promise<CompressionStatus> {
+  return run('set_game_folder_compression', { path, enabled })
+}
+
+/** Resolves a game folder's compression eligibility, codec, and readiness. */
+export async function getCompressionTarget(
+  path: string,
+): Promise<CompressionTarget | null> {
+  return run('get_compression_target', { path })
 }
 
 /**
@@ -598,11 +608,13 @@ export async function enqueueSteamDownload(
   appId: string,
   location?: string,
   platform?: 'macos' | 'windows',
+  compress?: boolean,
 ): Promise<void> {
   return run('enqueue_steam_download', {
     appId,
     location: location ?? null,
     platform: platform ?? null,
+    compress: compress ?? false,
   })
 }
 
@@ -615,8 +627,11 @@ export async function listInstallLocations(): Promise<InstallLocation[]> {
   return run('list_install_locations')
 }
 
-export async function addInstallLocation(path: string): Promise<InstallLocation> {
-  return run('add_install_location', { path })
+export async function addInstallLocation(
+  path: string,
+  replaceId?: string,
+): Promise<InstallLocation> {
+  return run('add_install_location', { path, replaceId })
 }
 
 export async function removeInstallLocation(id: string): Promise<void> {

@@ -25,6 +25,7 @@ export interface StorageDrive {
 }
 
 export interface StorageItem {
+  apfs?: boolean
   id: string
   name: string
   kind: StorageKind

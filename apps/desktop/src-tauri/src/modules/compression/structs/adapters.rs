@@ -1,5 +1,5 @@
 //! The compression adapters. Each one's port implementation lives in `adapters/`.
-use crate::modules::compression::adapters::afsc::Encoder;
+use crate::modules::compression::adapters::common::Encoder;
 
 /// APFS/HFS+ transparent compression (decmpfs, LZFSE in the resource fork).
 pub struct Afsc;

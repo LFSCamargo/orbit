@@ -94,6 +94,7 @@ pub fn files(root: &Path, codec: &dyn Codec, cancel: &AtomicBool) -> Vec<(PathBu
 /// Runs `direction` with `codec` over every file under `root`. `progress(done, total)`
 /// reports logical bytes processed. Stops early on cancel; decompressing
 /// stops with an error before the volume runs out of space. O(total size).
+#[cfg(test)]
 pub fn apply(
     root: &Path,
     direction: Direction,
@@ -101,15 +102,33 @@ pub fn apply(
     cancel: &AtomicBool,
     progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<Totals, String> {
+    apply_with_report(root, direction, codec, cancel, progress).map(|(totals, _)| totals)
+}
+
+/// Runs `direction` with `codec` over `root`, also returning the first per-file
+/// I/O error message so callers can surface why zero files changed.
+pub fn apply_with_report(
+    root: &Path,
+    direction: Direction,
+    codec: &dyn Codec,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(u64, u64) + Sync),
+) -> Result<(Totals, Option<String>), String> {
     if !root.is_dir() || !codec.supported(root) {
-        return Ok(Totals::default());
+        return Ok((Totals::default(), None));
     }
     let list = files(root, codec, cancel);
     let total: u64 = list.iter().map(|(_, size)| size).sum();
+    if cancel.load(Ordering::Relaxed) {
+        return Ok((Totals::default(), None));
+    }
+    // Report the measured total immediately so large first files never sit at 0 / 0.
+    progress(0, total);
     let next = AtomicUsize::new(0);
     let done = AtomicU64::new(0);
     let totals = Mutex::new(Totals::default());
     let stop: Mutex<Option<String>> = Mutex::new(None);
+    let first_error: Mutex<Option<String>> = Mutex::new(None);
     let halted = AtomicBool::new(false);
     let workers = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -138,9 +157,22 @@ pub fn apply(
                         halted.store(true, Ordering::Relaxed);
                         break;
                     }
+                    let file_size = *size;
+                    let mut reported = 0u64;
+                    let mut on_bytes = |chunk: u64| {
+                        let avail = file_size.saturating_sub(reported);
+                        let step = chunk.min(avail);
+                        if step > 0 {
+                            reported += step;
+                            let now = done.fetch_add(step, Ordering::Relaxed) + step;
+                            progress(now, total);
+                        }
+                    };
                     let result = match direction {
-                        Direction::Compress => worker.compress(path),
-                        Direction::Decompress => worker.decompress(path),
+                        Direction::Compress => worker.compress_with(path, cancel, &mut on_bytes),
+                        Direction::Decompress => {
+                            worker.decompress_with(path, cancel, &mut on_bytes)
+                        }
                     };
                     let mut sum = totals.lock();
                     match result {
@@ -157,12 +189,24 @@ pub fn apply(
                         }
                         Err(err) => {
                             sum.failed_files += 1;
-                            eprintln!("[orbit] compression skipped {}: {err}", path.display());
+                            let msg = format!("{}: {err}", path.display());
+                            eprintln!("[orbit] compression skipped {msg}");
+                            let mut err_guard = first_error.lock();
+                            if err_guard.is_none() {
+                                *err_guard = Some(msg);
+                            }
                         }
                     }
                     drop(sum);
-                    let now = done.fetch_add(*size, Ordering::Relaxed) + size;
-                    progress(now, total);
+                    if !cancel.load(Ordering::Relaxed) {
+                        let rem = file_size.saturating_sub(reported);
+                        if rem > 0 {
+                            let now = done.fetch_add(rem, Ordering::Relaxed) + rem;
+                            progress(now, total);
+                        } else if reported == 0 {
+                            progress(done.load(Ordering::Relaxed), total);
+                        }
+                    }
                 }
             });
         }
@@ -170,7 +214,7 @@ pub fn apply(
     if let Some(error) = stop.into_inner() {
         return Err(error);
     }
-    Ok(totals.into_inner())
+    Ok((totals.into_inner(), first_error.into_inner()))
 }
 
 #[cfg(test)]
@@ -270,6 +314,75 @@ mod tests {
         );
         assert_eq!(missing.unwrap(), Totals::default());
         assert!(codec().supported(&root));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reports_initial_total_and_mid_file_byte_updates_for_large_files() {
+        struct ChunkedMockCodec;
+        struct ChunkedMockWorker;
+        impl Codec for ChunkedMockCodec {
+            fn supported(&self, _path: &Path) -> bool {
+                true
+            }
+            fn is_scratch(&self, _file_name: &str) -> bool {
+                false
+            }
+            fn worker(&self) -> Box<dyn crate::modules::compression::ports::codec::CodecWorker> {
+                Box::new(ChunkedMockWorker)
+            }
+        }
+        impl crate::modules::compression::ports::codec::CodecWorker for ChunkedMockWorker {
+            fn compress(&mut self, _path: &Path) -> std::io::Result<Outcome> {
+                Ok(Outcome::Skipped)
+            }
+            fn decompress(&mut self, _path: &Path) -> std::io::Result<Outcome> {
+                Ok(Outcome::Skipped)
+            }
+            fn compress_with(
+                &mut self,
+                path: &Path,
+                _cancel: &AtomicBool,
+                on_bytes: &mut dyn FnMut(u64),
+            ) -> std::io::Result<Outcome> {
+                let len = fs::metadata(path)?.len();
+                on_bytes(len / 4);
+                on_bytes(len / 4);
+                Ok(Outcome::Changed {
+                    before: len,
+                    after: len / 2,
+                })
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!("orbit-tree-prog-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let data = vec![b'A'; 4 * 1024 * 1024];
+        fs::write(root.join("big.pak"), &data).unwrap();
+        let events = Mutex::new(Vec::<(u64, u64)>::new());
+        let cancel = AtomicBool::new(false);
+        let (totals, err) = apply_with_report(
+            &root,
+            Direction::Compress,
+            &ChunkedMockCodec,
+            &cancel,
+            &|done, total| {
+                events.lock().push((done, total));
+            },
+        )
+        .unwrap();
+        assert!(err.is_none());
+        assert_eq!(totals.changed_files, 1);
+        let events = events.into_inner();
+        assert_eq!(events.first().copied(), Some((0, data.len() as u64)));
+        assert!(
+            events.iter().any(|&(d, t)| d > 0 && d < t),
+            "expected mid-file progress updates before completion, got {events:?}"
+        );
+        assert_eq!(
+            events.last().copied(),
+            Some((data.len() as u64, data.len() as u64))
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

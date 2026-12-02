@@ -61,6 +61,7 @@ const overview: StorageOverview = {
       id: 'game:1245620',
       name: 'Elden Ring',
       kind: 'game',
+      apfs: true,
       sizeBytes: 70_000_000_000,
       installedAt: '2026-11-10T00:00:00Z',
       path: '/Orbit/runtimes/containers/games/steam-1245620/install',
@@ -75,6 +76,7 @@ const overview: StorageOverview = {
       id: 'game:steam:1091500',
       name: 'Cyberpunk 2077',
       kind: 'game',
+      apfs: true,
       sizeBytes: 65_000_000_000,
       installedAt: '2026-11-01T00:00:00Z',
       path: '/Volumes/Games/SteamLibrary/steamapps/common/Cyberpunk 2077',
@@ -121,6 +123,7 @@ vi.mock('@/lib/tauri', () => ({
   removeComponent: vi.fn(async () => undefined),
   removeStorageItem: vi.fn(async () => 1_500_000_000),
   revealPath: vi.fn(async () => undefined),
+  getDownloadQueue: vi.fn(async () => ({ active: null, pending: [] })),
   getGameCompression: vi.fn(async () => ({
     enabled: false,
     running: false,
@@ -134,7 +137,20 @@ vi.mock('@/lib/tauri', () => ({
     skippedGames: 0,
     error: null,
   })),
-  setGameCompression: vi.fn(),
+  setGameFolderCompression: vi.fn(async (path: string, enabled: boolean) => ({
+    enabled: false,
+    running: true,
+    compressing: enabled,
+    gamesDone: 0,
+    gamesTotal: 1,
+    currentTitle: 'Cyberpunk 2077',
+    bytesDone: 0,
+    bytesTotal: 0,
+    savedBytes: 0,
+    skippedGames: 0,
+    error: null,
+    compressedRoots: enabled ? [path] : [],
+  })),
   uninstallSteamGame: vi.fn(async () => ({
     removedBytes: 70_000_000_000,
     keptPrefix: false,
@@ -144,6 +160,7 @@ import {
   getStorageOverview,
   removeComponent,
   removeStorageItem,
+  setGameFolderCompression,
   uninstallSteamGame,
 } from '@/lib/tauri'
 vi.mock('@/lib/toast', () => ({
@@ -245,4 +262,19 @@ it('shows every card as a skeleton while the first scan runs', async () => {
   await act(async () => finish(overview))
   expect(await screen.findByRole('region', { name: 'Storage overview' })).toBeTruthy()
   expect(screen.queryByRole('status', { name: 'Loading storage' })).toBeNull()
+})
+
+it('compresses a single game row from Storage and does not render a global auto-compress switch', async () => {
+  renderStorage()
+  const btn = await screen.findByRole('button', { name: 'Compress Cyberpunk 2077' })
+  expect(screen.queryByRole('switch', { name: /Compress games/i })).toBeNull()
+  fireEvent.click(btn)
+  expect(screen.getByText('Compress Cyberpunk 2077?')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Compress game' }))
+  await waitFor(() =>
+    expect(setGameFolderCompression).toHaveBeenCalledWith(
+      '/Volumes/Games/SteamLibrary/steamapps/common/Cyberpunk 2077',
+      true,
+    ),
+  )
 })

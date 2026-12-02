@@ -3,6 +3,7 @@
 use crate::modules::compression::structs::ports::Outcome;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 pub trait Codec: Send + Sync {
     /// Whether the volume holding `path` supports this codec.
@@ -16,4 +17,26 @@ pub trait Codec: Send + Sync {
 pub trait CodecWorker {
     fn compress(&mut self, path: &Path) -> io::Result<Outcome>;
     fn decompress(&mut self, path: &Path) -> io::Result<Outcome>;
+
+    /// Compresses `path` while honoring `cancel` mid-file and reporting
+    /// processed logical bytes through `on_bytes`.
+    fn compress_with(
+        &mut self,
+        path: &Path,
+        _cancel: &AtomicBool,
+        _on_bytes: &mut dyn FnMut(u64),
+    ) -> io::Result<Outcome> {
+        self.compress(path)
+    }
+
+    /// Decompresses `path` while honoring `cancel` mid-file and reporting
+    /// processed logical bytes through `on_bytes`.
+    fn decompress_with(
+        &mut self,
+        path: &Path,
+        _cancel: &AtomicBool,
+        _on_bytes: &mut dyn FnMut(u64),
+    ) -> io::Result<Outcome> {
+        self.decompress(path)
+    }
 }

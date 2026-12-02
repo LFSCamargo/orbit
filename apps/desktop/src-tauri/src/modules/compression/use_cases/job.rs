@@ -1,21 +1,27 @@
-//! The Settings switch for game compression and the background job that
-//! compresses (or decompresses) every installed game, reporting progress on
-//! `game-compression-progress`. A game that is running or downloading is
-//! skipped; the download queue compresses it when its download finishes.
-//! One folder is processed at a time across the job and the download queue.
-use crate::modules::settings::use_cases::compression::{Compression, COMPRESSION};
-use std::path::PathBuf;
+//! Per-game transparent compression on APFS.
+//! Standalone compression requests are queued through the shared download/activity
+//! queue (`storage::use_cases::queue`) so active and pending jobs appear live in
+//! the Downloads sidebar and never clash with concurrent downloads.
+use crate::modules::settings::use_cases::compression::COMPRESSION;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde::Serialize;
+use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::targets::{self, Target};
-use super::tree::{self, Direction, Totals};
+use super::tree::{Direction, Totals};
 use crate::database::GameRepository;
+use crate::modules::clients::adapters::steam::windows::DownloadOutcome;
+use crate::modules::compression::adapters;
+use crate::modules::library::use_cases::listing::merge::LibraryEntry;
+use crate::modules::storage::use_cases::queue::{
+    self as download_queue, QueueTaskKind, QueuedDownload,
+};
 use crate::AppState;
 
 pub const EVENT: &str = "game-compression-progress";
@@ -37,21 +43,78 @@ pub struct CompressionStatus {
     pub saved_bytes: i64,
     pub skipped_games: u32,
     pub error: Option<String>,
+    pub compressed_roots: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompressionTarget {
+    pub root: String,
+    pub compressed: bool,
+    pub codec: String,
+    pub filesystem_independent: bool,
+    pub ready: bool,
+    pub setup_hint: Option<String>,
 }
 
 static STATUS: Mutex<Option<CompressionStatus>> = Mutex::new(None);
-static CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
-/// One game folder at a time, shared with the download queue.
+/// One game folder at a time, shared across queued compression and download upkeep.
 static FOLDER: Mutex<()> = Mutex::new(());
 
-pub fn enabled(repo: &GameRepository) -> bool {
-    COMPRESSION.get(repo).is_some_and(|setting| setting.enabled)
+pub fn tracked_roots(repo: &GameRepository) -> BTreeSet<String> {
+    COMPRESSION
+        .get(repo)
+        .map(|setting| setting.compressed_roots)
+        .unwrap_or_default()
 }
 
 pub fn status(repo: &GameRepository) -> CompressionStatus {
     let mut status = STATUS.lock().clone().unwrap_or_default();
-    status.enabled = enabled(repo);
+    let setting = COMPRESSION.get(repo).unwrap_or_default();
+    status.enabled = false;
+    status.compressed_roots = setting.compressed_roots.into_iter().collect();
     status
+}
+
+pub fn record_root(
+    repo: &GameRepository,
+    root: &Path,
+    compressed: bool,
+) -> Result<Vec<String>, String> {
+    let mut setting = COMPRESSION.get(repo).unwrap_or_default();
+    let key = root
+        .canonicalize()
+        .unwrap_or_else(|_| root.to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    if compressed {
+        setting.compressed_roots.insert(key);
+    } else {
+        setting.compressed_roots.remove(&key);
+    }
+    COMPRESSION.save(repo, &setting)?;
+    Ok(setting.compressed_roots.into_iter().collect())
+}
+
+pub fn target_info(
+    repo: &GameRepository,
+    entries: &[LibraryEntry],
+    path: &str,
+) -> Option<CompressionTarget> {
+    let target = targets::resolve_target(entries, path)?;
+    let root = target.root.to_string_lossy().into_owned();
+    if !adapters::afsc::volume_supported(&target.root) {
+        return None;
+    }
+    let compressed = tracked_roots(repo).contains(&root);
+    Some(CompressionTarget {
+        root,
+        compressed,
+        codec: "apfs".into(),
+        filesystem_independent: false,
+        ready: true,
+        setup_hint: None,
+    })
 }
 
 fn publish(app: &AppHandle, status: &CompressionStatus) {
@@ -59,110 +122,243 @@ fn publish(app: &AppHandle, status: &CompressionStatus) {
     let _ = app.emit(EVENT, status);
 }
 
-/// Saves the switch and starts the job that applies it to every game,
-/// stopping a job already running in the other direction.
-pub fn set_enabled(app: &AppHandle, on: bool) -> Result<CompressionStatus, String> {
+fn playing_target(app: &AppHandle, target: &Target) -> bool {
     let state = app.state::<AppState>();
-    COMPRESSION.save(&*state.repo, &Compression { enabled: on })?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    if let Some(previous) = CANCEL.lock().replace(cancel.clone()) {
-        previous.store(true, Ordering::SeqCst);
-    }
-    let status = CompressionStatus {
-        enabled: on,
-        running: true,
-        compressing: on,
-        ..Default::default()
-    };
-    publish(app, &status);
-    let app = app.clone();
-    std::thread::spawn(move || run_all(&app, on, &cancel));
-    Ok(status)
-}
-
-fn busy(app: &AppHandle, target: &Target) -> bool {
-    let state = app.state::<AppState>();
-    let playing = state
+    state
         .sessions
         .get_active()
-        .is_some_and(|session| target.game_ids.contains(&session.game_id));
-    let downloading = target
-        .app_id
-        .as_deref()
-        .is_some_and(crate::modules::storage::use_cases::queue::is_queued);
-    playing || downloading
+        .is_some_and(|session| target.game_ids.contains(&session.game_id))
 }
 
-fn run_all(app: &AppHandle, compress: bool, cancel: &AtomicBool) {
+fn format_saved(bytes: i64) -> String {
+    let positive = bytes.max(0) as f64;
+    if positive >= 1_000_000_000.0 {
+        format!("{:.1} GB", positive / 1_000_000_000.0)
+    } else if positive >= 1_000_000.0 {
+        format!("{:.1} MB", positive / 1_000_000.0)
+    } else if positive >= 1_000.0 {
+        format!("{:.0} KB", positive / 1_000.0)
+    } else {
+        format!("{} B", bytes.max(0))
+    }
+}
+
+/// Validates and enqueues a single-game compression or decompression job into
+/// the shared activity queue. Runs immediately if the queue is idle, or waits as
+/// `Queued for compressing` behind active downloads/compressions.
+pub fn enqueue_root(
+    app: &AppHandle,
+    path: &str,
+    compress: bool,
+) -> Result<CompressionStatus, String> {
+    let state = app.state::<AppState>();
+    let entries = crate::modules::library::use_cases::listing::entries(&state)
+        .map_err(|err| err.to_string())?;
+    let target = targets::resolve_target(&entries, path)
+        .ok_or_else(|| "Selected folder is not an installed game.".to_string())?;
+    if playing_target(app, &target) {
+        return Err("Close this game before changing its compression.".into());
+    }
+    if !adapters::afsc::volume_supported(&target.root) {
+        return Err("Game compression requires an APFS drive.".into());
+    }
+    let root_str = target.root.to_string_lossy().into_owned();
+    let cover_url = target
+        .app_id
+        .as_deref()
+        .map(crate::modules::library::adapters::steam::catalog::cover_url);
+    let item = QueuedDownload {
+        app_id: format!("compress:{root_str}"),
+        title: target.title,
+        cover_url,
+        paused: false,
+        repair: false,
+        compress: false,
+        kind: if compress {
+            QueueTaskKind::Compress
+        } else {
+            QueueTaskKind::Decompress
+        },
+        target_root: Some(root_str),
+        steam_app_id: target.app_id,
+        platform: None,
+    };
+    download_queue::enqueue(app, item)?;
+    Ok(status(&state.repo))
+}
+
+/// Runs one queued single-game compression or decompression job, emitting live
+/// progress to both `steam-download-progress` (Downloads activity sidebar) and
+/// `game-compression-progress` (query cache refresh).
+pub fn run_queued_root(
+    app: &AppHandle,
+    task_key: &str,
+    title: &str,
+    root: &Path,
+    compress: bool,
+    cancel: &AtomicBool,
+) -> Option<DownloadOutcome> {
+    let state = app.state::<AppState>();
     let direction = if compress {
         Direction::Compress
     } else {
         Direction::Decompress
     };
-    let state = app.state::<AppState>();
-    let found = crate::modules::library::use_cases::listing::entries(&state)
-        .map(|entries| targets::all(&entries))
-        .unwrap_or_default();
-    let mut status = CompressionStatus {
-        enabled: compress,
-        running: true,
-        compressing: compress,
-        games_total: found.len() as u32,
-        ..Default::default()
+    let step_message = if compress {
+        "Compressing game files"
+    } else {
+        "Decompressing game files"
     };
-    publish(app, &status);
-    for target in &found {
-        if cancel.load(Ordering::SeqCst) {
-            return;
-        }
-        if busy(app, target) {
-            status.skipped_games += 1;
-            status.games_done += 1;
-            continue;
-        }
-        status.current_title = Some(target.title.clone());
-        status.bytes_done = 0;
-        status.bytes_total = 0;
-        publish(app, &status);
-        let shown = Mutex::new((status.clone(), Instant::now()));
-        let result = {
-            let _folder = FOLDER.lock();
-            tree::apply(
-                &target.root,
-                direction,
-                crate::modules::compression::adapters::codec(),
-                cancel,
-                &|done, total| {
-                    if cancel.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    let mut guard = shown.lock();
-                    if guard.1.elapsed() >= EMIT_EVERY || done == total {
-                        guard.0.bytes_done = done;
-                        guard.0.bytes_total = total;
-                        guard.1 = Instant::now();
-                        publish(app, &guard.0);
-                    }
-                },
-            )
-        };
-        match result {
-            Ok(totals) => status.saved_bytes += totals.saved(),
-            Err(error) => {
-                status.error = Some(error);
-                break;
+
+    // Guard against launching the game while waiting in queue.
+    if let Ok(entries) = crate::modules::library::use_cases::listing::entries(&state) {
+        if let Some(target) = targets::resolve_target(&entries, &root.to_string_lossy()) {
+            if playing_target(app, &target) {
+                let err = "Close this game before changing its compression.".to_string();
+                let _ = app.emit(
+                    "steam-download-progress",
+                    json!({ "key": task_key, "label": title, "done": true, "error": err }),
+                );
+                return None;
             }
         }
-        status.games_done += 1;
     }
-    if cancel.load(Ordering::SeqCst) {
-        return;
+
+    let mut current = CompressionStatus {
+        enabled: false,
+        running: true,
+        compressing: compress,
+        games_total: 1,
+        current_title: Some(title.to_string()),
+        compressed_roots: tracked_roots(&state.repo).into_iter().collect(),
+        ..Default::default()
+    };
+    publish(app, &current);
+    let _ = app.emit(
+        "steam-download-progress",
+        json!({
+            "key": task_key,
+            "label": title,
+            "done": false,
+            "progress": {
+                "phase": "Compressing",
+                "component": title,
+                "message": step_message,
+                "downloadedBytes": 0,
+                "totalBytes": 0,
+            }
+        }),
+    );
+
+    let shown = Mutex::new((current.clone(), None::<Instant>));
+    let result = {
+        let _folder = FOLDER.lock();
+        adapters::apply_root(root, direction, cancel, &|done, total| {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            let mut guard = shown.lock();
+            let first = guard.1.is_none();
+            if first || guard.1.is_some_and(|at| at.elapsed() >= EMIT_EVERY) || done == total {
+                guard.0.bytes_done = done;
+                guard.0.bytes_total = total;
+                guard.1 = Some(Instant::now());
+                publish(app, &guard.0);
+                let _ = app.emit(
+                    "steam-download-progress",
+                    json!({
+                        "key": task_key,
+                        "label": title,
+                        "done": false,
+                        "progress": {
+                            "phase": "Compressing",
+                            "component": title,
+                            "message": step_message,
+                            "downloadedBytes": done,
+                            "totalBytes": total,
+                        }
+                    }),
+                );
+            }
+        })
+    };
+
+    if cancel.load(Ordering::Relaxed) {
+        current.running = false;
+        current.current_title = None;
+        current.compressed_roots = tracked_roots(&state.repo).into_iter().collect();
+        publish(app, &current);
+        let _ = app.emit(
+            "steam-download-progress",
+            json!({ "key": task_key, "label": title, "done": true, "stopped": true }),
+        );
+        return Some(DownloadOutcome::Cancelled);
     }
-    status.running = false;
-    status.current_title = None;
-    publish(app, &status);
-    crate::modules::storage::use_cases::disk::invalidate();
-    crate::modules::storage::use_cases::roots::forget_measurements();
+
+    match result {
+        Ok((totals, first_err)) => {
+            if totals.changed_files == 0 && totals.failed_files > 0 {
+                let err_msg = first_err
+                    .unwrap_or_else(|| "Could not compress files in this game folder.".to_string());
+                current.running = false;
+                current.current_title = None;
+                current.error = Some(err_msg.clone());
+                current.compressed_roots = tracked_roots(&state.repo).into_iter().collect();
+                publish(app, &current);
+                let _ = app.emit(
+                    "steam-download-progress",
+                    json!({ "key": task_key, "label": title, "done": true, "error": err_msg }),
+                );
+                return None;
+            }
+            let saved = totals.saved();
+            current.saved_bytes = saved;
+            current.games_done = 1;
+            if let Ok(roots) = record_root(&state.repo, root, compress) {
+                current.compressed_roots = roots;
+            }
+            current.running = false;
+            current.current_title = None;
+            publish(app, &current);
+            crate::modules::storage::use_cases::disk::invalidate();
+            crate::modules::storage::use_cases::roots::forget_measurements();
+            let ready_msg = if compress {
+                if saved > 0 {
+                    format!("Compressed · Saved {}", format_saved(saved))
+                } else {
+                    "Compressed".to_string()
+                }
+            } else {
+                "Decompressed".to_string()
+            };
+            let _ = app.emit(
+                "steam-download-progress",
+                json!({
+                    "key": task_key,
+                    "label": title,
+                    "done": true,
+                    "progress": {
+                        "phase": "Ready",
+                        "component": title,
+                        "message": ready_msg,
+                    }
+                }),
+            );
+            Some(DownloadOutcome::Completed)
+        }
+        Err(error) => {
+            current.running = false;
+            current.current_title = None;
+            current.error = Some(error.clone());
+            current.compressed_roots = tracked_roots(&state.repo).into_iter().collect();
+            publish(app, &current);
+            let _ = app.emit(
+                "steam-download-progress",
+                json!({ "key": task_key, "label": title, "done": true, "error": error }),
+            );
+            None
+        }
+    }
 }
 
 /// Compresses or decompresses one title's folders for the download queue.
@@ -175,15 +371,12 @@ pub fn apply_to(
 ) -> Totals {
     let mut sum = Totals::default();
     for root in roots {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         let _folder = FOLDER.lock();
-        match tree::apply(
-            root,
-            direction,
-            crate::modules::compression::adapters::codec(),
-            cancel,
-            progress,
-        ) {
-            Ok(totals) => sum.add(totals),
+        match adapters::apply_root(root, direction, cancel, progress) {
+            Ok((totals, _)) => sum.add(totals),
             Err(error) => eprintln!("[orbit] compression of {} stopped: {error}", root.display()),
         }
     }
@@ -196,15 +389,25 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn compression_is_off_until_turned_on() {
+    fn per_game_roots_are_tracked_independently_and_legacy_settings_stay_readable() {
+        let dir = std::env::temp_dir().join(format!("orbit-job-roots-{}", uuid::Uuid::new_v4()));
+        let game = dir.join("GameA");
+        std::fs::create_dir_all(&game).unwrap();
+        let canonical = game.canonicalize().unwrap();
         let repo = GameRepository::open_in_memory().unwrap();
-        assert!(!enabled(&repo));
+
+        // Legacy setting shape without `compressedRoots` keeps reading cleanly.
         repo.set_setting(COMPRESSION.key, &json!({ "enabled": true }))
             .unwrap();
-        assert!(enabled(&repo));
-        assert!(status(&repo).enabled);
-        repo.set_setting(COMPRESSION.key, &json!({ "enabled": "yes" }))
-            .unwrap();
-        assert!(!enabled(&repo), "malformed values read as off");
+        assert!(tracked_roots(&repo).is_empty());
+
+        let tracked = record_root(&repo, &game, true).unwrap();
+        assert_eq!(tracked, vec![canonical.to_string_lossy().into_owned()]);
+        assert_eq!(status(&repo).compressed_roots, tracked);
+        assert!(!status(&repo).enabled);
+
+        record_root(&repo, &game, false).unwrap();
+        assert!(tracked_roots(&repo).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

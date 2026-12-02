@@ -1,7 +1,15 @@
-import { FolderOpen, Search, SearchX, Trash2 } from 'lucide-react'
+import {
+  Archive,
+  ArchiveRestore,
+  FolderOpen,
+  Search,
+  SearchX,
+  Trash2,
+} from 'lucide-react'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { clsx } from 'clsx'
 import { Focusable } from '@/components/focus/Focusable'
+import { isCompressibleGamePath } from '@/lib/compressionCopy'
 import { formatBytes, formatRelativeDate } from '@/lib/format'
 import type { StorageItem } from '@/types/storage'
 import {
@@ -33,21 +41,29 @@ export function StorageItemsTable({
   filter,
   query,
   sort,
+  compressedRoots = [],
+  queuedState,
+  compressionPending = false,
   onFilter,
   onQuery,
   onSort,
   onReveal,
   onRemove,
+  onToggleCompression,
 }: {
   items: StorageItem[]
   filter: StorageFilter
   query: string
   sort: StorageSort
+  compressedRoots?: string[]
+  queuedState?: (path: string) => 'active' | 'queued' | null
+  compressionPending?: boolean
   onFilter: (filter: StorageFilter) => void
   onQuery: (query: string) => void
   onSort: (sort: StorageSort) => void
   onReveal: (item: StorageItem) => void
   onRemove: (item: StorageItem) => void
+  onToggleCompression?: (item: StorageItem, enable: boolean) => void
 }) {
   const counts = filterCounts(items)
   const rows = visibleItems(items, filter, query, sort)
@@ -120,7 +136,7 @@ export function StorageItemsTable({
             <th className="w-[112px] pb-2 pl-4 font-semibold max-[900px]:hidden">
               INSTALLED
             </th>
-            <th className="w-[84px] pb-2">
+            <th className="w-[116px] pb-2">
               <span className="sr-only">Actions</span>
             </th>
           </tr>
@@ -141,6 +157,22 @@ export function StorageItemsTable({
           {rows.map((item, index) => {
             const meta = categoryMeta(item.kind)
             const removable = item.removal.type !== 'none'
+            const compressible =
+              item.kind === 'game' &&
+              item.apfs &&
+              isCompressibleGamePath(item.path) &&
+              Boolean(onToggleCompression)
+            const compressed = compressedRoots.includes(item.path)
+            const itemQueueState = queuedState?.(item.path) ?? null
+            const compressDisabled = compressionPending || itemQueueState !== null
+            const compressTitle =
+              itemQueueState === 'active'
+                ? 'Compressing…'
+                : itemQueueState === 'queued'
+                  ? 'Queued for compressing'
+                  : compressed
+                    ? `Decompress ${item.name}`
+                    : `Compress ${item.name}`
             return (
               <tr
                 key={item.id}
@@ -172,6 +204,30 @@ export function StorageItemsTable({
                 </td>
                 <td className="py-2.5">
                   <div className="flex justify-end gap-1.5">
+                    {compressible && (
+                      <Focusable
+                        focusId={`storage-compress-${item.id}`}
+                        group="settings-storage"
+                        order={40 + index}
+                        noScale
+                        disabled={compressDisabled}
+                        aria-label={
+                          compressed ? `Decompress ${item.name}` : `Compress ${item.name}`
+                        }
+                        title={compressTitle}
+                        className={clsx(
+                          ACTION,
+                          compressed && 'bg-orbit-accent/20 text-orbit-accent',
+                        )}
+                        onClick={() => onToggleCompression?.(item, !compressed)}
+                      >
+                        {compressed ? (
+                          <ArchiveRestore size={14} />
+                        ) : (
+                          <Archive size={14} />
+                        )}
+                      </Focusable>
+                    )}
                     <Focusable
                       focusId={`storage-reveal-${item.id}`}
                       group="settings-storage"

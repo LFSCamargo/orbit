@@ -67,6 +67,7 @@ pub struct StorageItem {
     pub source: String,
     /// False for folders on another drive than Orbit's data folder.
     pub on_data_volume: bool,
+    pub apfs: bool,
     /// Identifier of the drive holding this item (matches `StorageDrive::id`).
     pub drive_id: String,
 }
@@ -241,6 +242,7 @@ impl Scan<'_> {
             entry_id: None,
             source: "Orbit".into(),
             on_data_volume: true,
+            apfs: false,
             drive_id: THIS_MAC_DRIVE_ID.into(),
         });
     }
@@ -273,6 +275,7 @@ impl Scan<'_> {
                 removal,
                 entry_id: Some(game.entry_id.clone()),
                 source: game_source(&game.root, data_dir).into(),
+                apfs: crate::modules::compression::adapters::afsc::volume_supported(&game.root),
                 on_data_volume,
                 drive_id: if on_data_volume {
                     THIS_MAC_DRIVE_ID.into()
@@ -1097,6 +1100,7 @@ mod tests {
                 entry_id: None,
                 source: "Orbit".into(),
                 on_data_volume: true,
+                apfs: false,
                 drive_id: String::new(),
             },
             StorageItem {
@@ -1113,6 +1117,7 @@ mod tests {
                 entry_id: Some("steam:1091500".into()),
                 source: "Steam library".into(),
                 on_data_volume: false,
+                apfs: false,
                 drive_id: String::new(),
             },
         ];

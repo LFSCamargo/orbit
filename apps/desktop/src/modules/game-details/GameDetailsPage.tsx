@@ -35,6 +35,7 @@ import { AchievementList } from './components/AchievementList'
 import { DetailsHero } from './components/DetailsHero'
 import { DetailsPrimaryAction } from './components/DetailsPrimaryAction'
 import { DetailsDownloadStatus } from './components/DetailsDownloadStatus'
+import { CompressGameAction } from './components/CompressGameAction'
 import { DetailsSettings } from './components/DetailsSettings'
 import { InstallationPicker } from './components/InstallationPicker'
 import { DetailsRunInfo } from './components/DetailsRunInfo'
@@ -422,20 +423,28 @@ export function GameDetailsPage() {
                     order={4}
                   />
                 )}
+                {installation?.path && (
+                  <CompressGameAction
+                    path={installSize.measured?.root ?? installation.path}
+                    title={game.title}
+                    disabled={running}
+                    order={5}
+                  />
+                )}
                 {uninstallAppId && (
                   <UninstallAction
                     appId={uninstallAppId}
                     title={game.title}
                     sizeBytes={sizes.diskBytes}
                     disabled={running}
-                    order={5}
+                    order={6}
                   />
                 )}
                 <Focusable
                   focusId="details-hide"
                   data-shape="row"
                   group="details-management"
-                  order={6}
+                  order={7}
                   noScale
                   disabled={update.isPending}
                   onClick={() =>
@@ -457,7 +466,7 @@ export function GameDetailsPage() {
                   focusId="details-delete"
                   data-shape="row"
                   group="details-management"
-                  order={7}
+                  order={8}
                   noScale
                   disabled={running || remove.isPending}
                   onClick={() => setConfirmDelete(true)}

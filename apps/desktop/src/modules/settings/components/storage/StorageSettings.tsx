@@ -1,14 +1,22 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { Focusable } from '@/components/focus/Focusable'
 import { UninstallDialog } from '@/components/game/UninstallDialog'
+import { COMPRESSION_QUERY } from '@/hooks/useCompressionEvents'
+import { compressionQueueState, useDownloadQueue } from '@/hooks/useDownloadQueue'
+import { singleGameCompressionCopy } from '@/lib/compressionCopy'
 import { formatBytes, formatRelativeDate } from '@/lib/format'
-import { removeComponent, removeStorageItem, revealPath } from '@/lib/tauri'
+import {
+  getGameCompression,
+  removeComponent,
+  removeStorageItem,
+  revealPath,
+  setGameFolderCompression,
+} from '@/lib/tauri'
 import { notify } from '@/lib/toast'
 import type { StorageItem } from '@/types/storage'
-import { GameCompressionSetting } from './GameCompressionSetting'
 import { LargestInstalls } from './LargestInstalls'
 import { StorageDistribution } from './StorageDistribution'
 import { StorageItemsTable } from './StorageItemsTable'
@@ -38,6 +46,30 @@ export function StorageSettings() {
   const [sort, setSort] = useState<StorageSort>('size')
   const [uninstalling, setUninstalling] = useState<StorageItem | null>(null)
   const [removing, setRemoving] = useState<StorageItem | null>(null)
+  const [compressTarget, setCompressTarget] = useState<{
+    item: StorageItem
+    enable: boolean
+  } | null>(null)
+  const queue = useDownloadQueue()
+  const compression = useQuery({
+    queryKey: COMPRESSION_QUERY,
+    queryFn: getGameCompression,
+  })
+  const toggleGameCompression = useMutation({
+    mutationFn: ({ path, enable }: { path: string; enable: boolean }) =>
+      setGameFolderCompression(path, enable),
+    onSuccess: (next) => {
+      client.setQueryData(COMPRESSION_QUERY, next)
+      setCompressTarget(null)
+    },
+    onError: (error) => {
+      notify.error({
+        title: 'Could not update game compression',
+        message: errorText(error),
+      })
+      setCompressTarget(null)
+    },
+  })
   const remove = useMutation({
     mutationFn: async (item: StorageItem) => {
       if (item.removal.type === 'component') {
@@ -106,7 +138,6 @@ export function StorageSettings() {
             : String(overview.error)}
         </p>
       )}
-      <GameCompressionSetting />
       {!data && !overview.error && <StorageSkeleton />}
       {data && (
         <>
@@ -120,11 +151,15 @@ export function StorageSettings() {
             filter={filter}
             query={query}
             sort={sort}
+            compressedRoots={compression.data?.compressedRoots ?? []}
+            queuedState={(path) => compressionQueueState(queue, path)}
+            compressionPending={toggleGameCompression.isPending}
             onFilter={setFilter}
             onQuery={setQuery}
             onSort={setSort}
             onReveal={reveal}
             onRemove={onRemove}
+            onToggleCompression={(item, enable) => setCompressTarget({ item, enable })}
           />
         </>
       )}
@@ -156,6 +191,34 @@ export function StorageSettings() {
           if (removing) remove.mutate(removing)
         }}
       />
+      {(() => {
+        const target = compressTarget
+        const copy = target
+          ? singleGameCompressionCopy({
+              title: target.item.name,
+              compress: target.enable,
+            })
+          : null
+        const confirm = () => {
+          if (!target) return
+          toggleGameCompression.mutate({
+            path: target.item.path,
+            enable: target.enable,
+          })
+        }
+        return (
+          <ConfirmDialog
+            open={target !== null}
+            title={copy?.title ?? ''}
+            description={copy?.description ?? ''}
+            confirmLabel={copy?.confirmLabel ?? 'Continue'}
+            busyLabel={copy?.busyLabel}
+            busy={toggleGameCompression.isPending}
+            onCancel={() => setCompressTarget(null)}
+            onConfirm={() => void confirm()}
+          />
+        )
+      })()}
     </div>
   )
 }
