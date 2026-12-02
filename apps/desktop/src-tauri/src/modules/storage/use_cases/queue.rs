@@ -22,6 +22,15 @@ pub const QUEUE_EVENT: &str = "download-queue-changed";
 /// Upper bound so a corrupted settings row cannot grow the queue without limit.
 const QUEUE_LIMIT: usize = 200;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QueueTaskKind {
+    #[default]
+    Download,
+    Compress,
+    Decompress,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedDownload {
@@ -34,10 +43,38 @@ pub struct QueuedDownload {
     /// Repair Installation: Steam validates the installed files.
     #[serde(default)]
     pub repair: bool,
+    /// Opt-in: compress the game folder once the download + install finish.
+    #[serde(default)]
+    pub compress: bool,
+    /// Whether this entry downloads a game or runs standalone compression/decompression.
+    #[serde(default)]
+    pub kind: QueueTaskKind,
+    /// Canonical game folder path for standalone `Compress`/`Decompress` queue entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_root: Option<String>,
+    /// Optional Steam app id for artwork on standalone compression rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam_app_id: Option<String>,
     /// Target build platform (`macos` or `windows`); `None` falls back to
     /// automatic native-first selection for legacy persisted queue rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<GamePlatform>,
+}
+
+fn is_valid_item(item: &QueuedDownload) -> bool {
+    match item.kind {
+        QueueTaskKind::Download => valid_app_id(&item.app_id),
+        QueueTaskKind::Compress | QueueTaskKind::Decompress => {
+            item.app_id.starts_with("compress:")
+                && item.target_root.as_deref().is_some_and(|root| {
+                    let path = std::path::Path::new(root);
+                    path.is_absolute()
+                        && !path
+                            .components()
+                            .any(|part| matches!(part, std::path::Component::ParentDir))
+                })
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +112,14 @@ impl DownloadQueue {
                 waiting.platform = item.platform;
                 changed = true;
             }
+            if waiting.compress != item.compress {
+                waiting.compress = item.compress;
+                changed = true;
+            }
+            if waiting.kind != item.kind {
+                waiting.kind = item.kind;
+                changed = true;
+            }
             return changed;
         }
         if self.pending.len() >= QUEUE_LIMIT {
@@ -108,12 +153,20 @@ impl DownloadQueue {
         true
     }
 
-    /// Starts the first title that is not paused.
+    fn is_runnable_item(&self, item: &QueuedDownload) -> bool {
+        !item.paused && (!self.waiting_for_network || item.kind != QueueTaskKind::Download)
+    }
+
+    /// Starts the first title that can run now. Local compression tasks can run
+    /// even when the Mac is offline; Steam downloads wait for the network.
     pub fn take_next(&mut self) -> Option<QueuedDownload> {
-        if self.active.is_some() || self.waiting_for_network {
+        if self.active.is_some() {
             return None;
         }
-        let index = self.pending.iter().position(|item| !item.paused)?;
+        let index = self
+            .pending
+            .iter()
+            .position(|item| self.is_runnable_item(item))?;
         let item = self.pending.remove(index)?;
         self.active = Some(item.clone());
         Some(item)
@@ -136,12 +189,18 @@ impl DownloadQueue {
     }
 
     pub fn has_runnable(&self) -> bool {
-        !self.waiting_for_network && self.pending.iter().any(|item| !item.paused)
+        self.pending.iter().any(|item| self.is_runnable_item(item))
     }
 
     /// Something is downloading or will once the network allows it.
     pub fn has_work(&self) -> bool {
-        self.active.is_some() || self.pending.iter().any(|item| !item.paused)
+        self.active
+            .as_ref()
+            .is_some_and(|item| item.kind == QueueTaskKind::Download)
+            || self
+                .pending
+                .iter()
+                .any(|item| !item.paused && item.kind == QueueTaskKind::Download)
     }
 
     /// Records the network state. Returns true when it changed.
@@ -165,11 +224,7 @@ impl DownloadQueue {
 
     fn restore(items: Vec<QueuedDownload>) -> Self {
         let mut queue = Self::default();
-        for item in items
-            .into_iter()
-            .filter(|item| valid_app_id(&item.app_id))
-            .take(QUEUE_LIMIT)
-        {
+        for item in items.into_iter().filter(is_valid_item).take(QUEUE_LIMIT) {
             if queue.position(&item.app_id).is_none() {
                 queue.pending.push_back(QueuedDownload {
                     paused: true,
@@ -187,6 +242,7 @@ static QUEUE: Mutex<DownloadQueue> = Mutex::new(DownloadQueue {
     waiting_for_network: false,
 });
 static WORKER: AtomicBool = AtomicBool::new(false);
+static COMPRESSION_CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// Restores the saved queue once at startup.
 pub fn restore(repo: &GameRepository) {
@@ -202,8 +258,13 @@ pub fn snapshot() -> DownloadQueue {
 }
 
 pub fn enqueue(app: &AppHandle, item: QueuedDownload) -> Result<(), String> {
-    if !valid_app_id(&item.app_id) {
-        return Err("Steam app id must be a number".into());
+    if !is_valid_item(&item) {
+        return Err(match item.kind {
+            QueueTaskKind::Download => "Steam app id must be a number".into(),
+            QueueTaskKind::Compress | QueueTaskKind::Decompress => {
+                "Invalid game folder for compression".into()
+            }
+        });
     }
     let changed = QUEUE.lock().enqueue(item);
     if changed {
@@ -214,33 +275,46 @@ pub fn enqueue(app: &AppHandle, item: QueuedDownload) -> Result<(), String> {
 }
 
 pub fn remove(app: &AppHandle, app_id: &str) {
-    let (cancel_active, removed_pending) = {
+    let (active_kind, removed_pending) = {
         let mut queue = QUEUE.lock();
         if queue.is_active(app_id) {
-            (true, false)
+            (queue.active.as_ref().map(|item| item.kind), false)
         } else {
-            (false, queue.remove(app_id))
+            (None, queue.remove(app_id))
         }
     };
-    if cancel_active {
-        crate::modules::storage::adapters::steam::download::cancel_download();
-    } else if removed_pending {
-        changed_queue(app);
+    match active_kind {
+        Some(QueueTaskKind::Download) => {
+            COMPRESSION_CANCEL.store(true, Ordering::SeqCst);
+            crate::modules::storage::adapters::steam::download::cancel_download();
+        }
+        Some(QueueTaskKind::Compress | QueueTaskKind::Decompress) => {
+            COMPRESSION_CANCEL.store(true, Ordering::SeqCst);
+        }
+        None if removed_pending => {
+            changed_queue(app);
+        }
+        None => {}
     }
 }
 
-/// Runs a waiting title next. The running one is paused and waits behind it.
+/// Runs a waiting title next. A running download is paused and waits behind it.
 pub fn start_now(app: &AppHandle, app_id: &str) {
-    let (moved, has_active) = {
+    let (moved, pause_download) = {
         let mut queue = QUEUE.lock();
         let moved = queue.move_to_front(app_id);
-        (moved, moved && queue.active.is_some())
+        let pause_download = moved
+            && queue
+                .active
+                .as_ref()
+                .is_some_and(|item| item.kind == QueueTaskKind::Download);
+        (moved, pause_download)
     };
     if !moved {
         return;
     }
     changed_queue(app);
-    if has_active {
+    if pause_download {
         crate::modules::storage::adapters::steam::download::pause_download();
     }
     ensure_worker(app);
@@ -343,6 +417,21 @@ fn run_worker(app: &AppHandle) {
 }
 
 fn run_one(app: &AppHandle, item: &QueuedDownload) -> Option<DownloadOutcome> {
+    COMPRESSION_CANCEL.store(false, Ordering::SeqCst);
+    if matches!(
+        item.kind,
+        QueueTaskKind::Compress | QueueTaskKind::Decompress
+    ) {
+        let root = item.target_root.as_deref()?;
+        return crate::modules::compression::use_cases::job::run_queued_root(
+            app,
+            &item.app_id,
+            &item.title,
+            std::path::Path::new(root),
+            item.kind == QueueTaskKind::Compress,
+            &COMPRESSION_CANCEL,
+        );
+    }
     let state = app.state::<AppState>();
     let key = format!("steam:{}", item.app_id);
     // A macOS build comes from Steam for Mac, which a running Windows game
@@ -378,8 +467,12 @@ fn run_one(app: &AppHandle, item: &QueuedDownload) -> Option<DownloadOutcome> {
             native,
         );
         if !matches!(result, Ok(DownloadOutcome::Completed)) {
-            crate::modules::storage::adapters::steam::upkeep::after_download(
-                app, item, false, native,
+            let _ = crate::modules::storage::adapters::steam::upkeep::after_download(
+                app,
+                item,
+                false,
+                native,
+                &COMPRESSION_CANCEL,
             );
         }
         result
@@ -414,13 +507,26 @@ fn run_one(app: &AppHandle, item: &QueuedDownload) -> Option<DownloadOutcome> {
                     );
                 }
             }
-            crate::modules::storage::adapters::steam::upkeep::after_download(
-                app, item, true, native,
+            let cancelled = crate::modules::storage::adapters::steam::upkeep::after_download(
+                app,
+                item,
+                true,
+                native,
+                &COMPRESSION_CANCEL,
             );
             crate::modules::storage::use_cases::disk::invalidate();
             crate::modules::storage::use_cases::roots::forget_measurements();
             let _ = app.emit("steam-library-updated", ());
-            Some(DownloadOutcome::Completed)
+            if cancelled {
+                let _ = app.emit(
+                    "steam-download-progress",
+                    json!({ "key": key, "label": item.title, "done": true, "stopped": true }),
+                );
+                Some(DownloadOutcome::Cancelled)
+            } else {
+                crate::modules::storage::adapters::steam::upkeep::emit_ready(app, item);
+                Some(DownloadOutcome::Completed)
+            }
         }
         Ok(outcome) => {
             let _ = app.emit(
@@ -479,6 +585,25 @@ mod tests {
             cover_url: None,
             paused: false,
             repair: false,
+            compress: false,
+            kind: QueueTaskKind::Download,
+            target_root: None,
+            steam_app_id: None,
+            platform: None,
+        }
+    }
+
+    fn compress_item(root: &str, title: &str) -> QueuedDownload {
+        QueuedDownload {
+            app_id: format!("compress:{root}"),
+            title: title.into(),
+            cover_url: None,
+            paused: false,
+            repair: false,
+            compress: false,
+            kind: QueueTaskKind::Compress,
+            target_root: Some(root.into()),
+            steam_app_id: Some("3764200".into()),
             platform: None,
         }
     }
@@ -612,5 +737,33 @@ mod tests {
         );
         assert_eq!(queue.pending.len(), 1);
         assert_eq!(queue.pending[0].platform, Some(GamePlatform::Windows));
+    }
+
+    #[test]
+    fn compression_tasks_queue_alongside_downloads_and_run_even_when_offline() {
+        let mut queue = DownloadQueue::default();
+        let mut dl = item("570");
+        dl.compress = true;
+        assert!(queue.enqueue(dl));
+        assert!(queue.enqueue(compress_item(
+            "/Volumes/HDD/Orbit Games/steamapps/common/GameA",
+            "Game A"
+        )));
+        assert_eq!(queue.pending.len(), 2);
+        assert!(queue.pending[0].compress);
+        assert_eq!(queue.pending[1].kind, QueueTaskKind::Compress);
+
+        // Going offline holds the Steam download, but local compression can still run.
+        queue.set_online(false);
+        assert!(queue.has_runnable());
+        let next = queue.take_next().unwrap();
+        assert_eq!(next.kind, QueueTaskKind::Compress);
+        queue.finish_active(Some(DownloadOutcome::Completed));
+        assert!(queue.take_next().is_none(), "download waits for network");
+
+        queue.set_online(true);
+        let dl_next = queue.take_next().unwrap();
+        assert_eq!(dl_next.app_id, "570");
+        assert!(dl_next.compress);
     }
 }

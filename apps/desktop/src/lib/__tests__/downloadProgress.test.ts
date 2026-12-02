@@ -219,27 +219,66 @@ it('measures each download’s own speed from its byte updates', () => {
   vi.useRealTimers()
 })
 
-it('names each step of a Steam game download', () => {
-  const steam = (progress: DownloadTask['progress']) =>
-    downloadStep(task({ key: 'steam:312990', progress }))
-  expect(steam(null)).toEqual({ index: 1, count: 7, label: 'Preparing' })
+it('names each step of a Steam game download with optional Stage 4 compression', () => {
+  const steam = (progress: DownloadTask['progress'], compress = false) =>
+    downloadStep(task({ key: 'steam:312990', progress, compress }))
+  expect(steam(null)).toEqual({
+    index: 1,
+    count: 3,
+    label: 'Reserving Space / Signing into Steam',
+  })
   expect(
     steam({ phase: 'Installing', component: 'x', message: 'Signing in to Steam' }),
-  ).toMatchObject({ index: 2, label: 'Signing in to Steam' })
+  ).toEqual({
+    index: 1,
+    count: 3,
+    label: 'Reserving Space / Signing into Steam',
+  })
   expect(
     steam({ phase: 'Installing', component: 'x', message: 'Starting download' }),
-  ).toMatchObject({ index: 3, label: 'Starting download' })
+  ).toEqual({
+    index: 1,
+    count: 3,
+    label: 'Reserving Space / Signing into Steam',
+  })
   expect(
     steam({ phase: 'Installing', component: 'x', message: 'Allocating disk space' }),
-  ).toMatchObject({ index: 4 })
+  ).toEqual({
+    index: 1,
+    count: 3,
+    label: 'Reserving Space / Signing into Steam',
+  })
   expect(
     steam({ phase: 'Downloading', component: 'x', downloadedBytes: 1, totalBytes: 2 }),
-  ).toMatchObject({ index: 5, label: 'Downloading' })
-  expect(steam({ phase: 'Verifying', component: 'x' })).toMatchObject({ index: 6 })
+  ).toEqual({ index: 2, count: 3, label: 'Downloading' })
+  expect(steam({ phase: 'Verifying', component: 'x' })).toEqual({
+    index: 3,
+    count: 3,
+    label: 'Installing',
+  })
   expect(
     steam({ phase: 'Installing', component: 'x', message: 'Installing files' }),
-  ).toMatchObject({ index: 7, label: 'Installing files' })
+  ).toEqual({ index: 3, count: 3, label: 'Installing' })
+  expect(
+    steam(
+      { phase: 'Downloading', component: 'x', downloadedBytes: 1, totalBytes: 2 },
+      true,
+    ),
+  ).toEqual({ index: 2, count: 4, label: 'Downloading' })
+  expect(
+    steam(
+      {
+        phase: 'Compressing',
+        component: 'x',
+        message: 'Compressing game files',
+        downloadedBytes: 50,
+        totalBytes: 100,
+      },
+      true,
+    ),
+  ).toEqual({ index: 4, count: 4, label: 'Compressing' })
   expect(downloadStep(task({ key: 'component:dxvk:2.3' }))).toBeNull()
+  expect(downloadStep(task({ key: 'compress:/Volumes/HDD/Game' }))).toBeNull()
 })
 
 it('uses the rate the backend measured, including a stalled zero', () => {

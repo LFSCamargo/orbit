@@ -113,6 +113,7 @@ export function InstallLocationDialog({
     enabled: open && !isMac && windowsSignedIn,
   })
   const [selected, setSelected] = useState('this-mac')
+  const [requestedCompression, setCompress] = useState(false)
   const [busy, setBusy] = useState(false)
   const [showPathInput, setShowPathInput] = useState(false)
   const [customPath, setCustomPath] = useState('')
@@ -123,6 +124,7 @@ export function InstallLocationDialog({
   useEffect(() => {
     if (!game) {
       preselected.current = null
+      setCompress(false)
       setShowPathInput(false)
       setCustomPath('')
       return
@@ -182,6 +184,10 @@ export function InstallLocationDialog({
     setScreen('settings')
   }
 
+  const apfs =
+    locations.data?.find((location) => location.id === (isMac ? 'this-mac' : selected))
+      ?.apfs === true
+  const compress = requestedCompression && apfs
   const install = () => {
     if (!game) return
     if (needsWindowsSignIn) {
@@ -189,9 +195,14 @@ export function InstallLocationDialog({
       return
     }
     const key = `steam:${game.appId}`
-    useDownloadStore.getState().start({ key, label: game.title, platform })
+    useDownloadStore.getState().start({ key, label: game.title, platform, compress })
     onClose()
-    void enqueueSteamDownload(game.appId, isMac ? undefined : selected, platform)
+    void enqueueSteamDownload(
+      game.appId,
+      isMac ? undefined : selected,
+      platform,
+      compress,
+    )
       .then(() => refresh())
       .catch((error: unknown) => useDownloadStore.getState().fail(key, errorText(error)))
   }
@@ -348,20 +359,21 @@ export function InstallLocationDialog({
                         </span>
                       </span>
                     </Focusable>
-                    {location.path && location.gameCount === 0 && (
-                      <Focusable
-                        focusId={`install-location-remove-${index}`}
-                        group={GROUP}
-                        order={2 + index}
-                        noScale
-                        aria-label={`Remove ${location.label}`}
-                        disabled={busy}
-                        onClick={() => void remove(location)}
-                        className="grid size-9 shrink-0 place-items-center rounded-full bg-white/10 text-white/80 hover:bg-white/15"
-                      >
-                        <X size={14} />
-                      </Focusable>
-                    )}
+                    {location.path &&
+                      (!location.available || location.gameCount === 0) && (
+                        <Focusable
+                          focusId={`install-location-remove-${index}`}
+                          group={GROUP}
+                          order={2 + index}
+                          noScale
+                          aria-label={`Remove ${location.label}`}
+                          disabled={busy}
+                          onClick={() => void remove(location)}
+                          className="grid size-9 shrink-0 place-items-center rounded-full bg-white/10 text-white/80 hover:bg-white/15"
+                        >
+                          <X size={14} />
+                        </Focusable>
+                      )}
                   </div>
                 )
               })}
@@ -419,6 +431,25 @@ export function InstallLocationDialog({
                 </div>
               )}
             </div>
+            {!needsWindowsSignIn && apfs && (
+              <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-card border border-white/10 bg-white/[0.04] px-4 py-3 text-left">
+                <input
+                  type="checkbox"
+                  checked={compress}
+                  disabled={busy}
+                  onChange={(event) => setCompress(event.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 accent-orbit-accent"
+                />
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="text-sm font-semibold text-white">
+                    Compress game after download
+                  </span>
+                  <span className="text-xs leading-snug text-orbit-muted">
+                    Uses built-in APFS compression once Steam finishes installing.
+                  </span>
+                </span>
+              </label>
+            )}
             <div className="mt-7 flex justify-end gap-3">
               <Focusable
                 focusId="install-location-cancel"

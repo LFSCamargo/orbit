@@ -355,8 +355,15 @@ mod tests {
         let steamapps = root.join("Library/steamapps");
         let game = steamapps.join("common").join(installdir);
         fs::create_dir_all(&game).unwrap();
-        let file = if exe { "Expendabros.exe" } else { "readme.txt" };
-        fs::write(game.join(file), vec![0u8; 64]).unwrap();
+        let (file, mut bytes) = if exe {
+            ("Expendabros.exe", vec![0u8; 64])
+        } else {
+            ("readme.txt", vec![0u8; 64])
+        };
+        if exe {
+            bytes[..2].copy_from_slice(b"MZ");
+        }
+        fs::write(game.join(file), bytes).unwrap();
         fs::write(
             crate::modules::clients::adapters::steam::common::manifest::manifest_path(&steamapps, app_id),
             format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{app_id}\"\n\t\"name\"\t\t\"Game\"\n\t\"installdir\"\t\t\"{installdir}\"\n}}\n"),

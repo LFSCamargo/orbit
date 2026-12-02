@@ -59,9 +59,28 @@ export function useDownloadQueue() {
   return query.data ?? EMPTY
 }
 
-/** 1-based place of a waiting title, or null when it is not waiting. */
+/** 1-based place of a waiting download title, or null when it is not waiting. */
 export function queuePosition(queue: DownloadQueue, appId: string | null): number | null {
   if (!appId) return null
-  const index = queue.pending.findIndex((item) => item.appId === appId)
+  const index = queue.pending.findIndex(
+    (item) => item.appId === appId && (!item.kind || item.kind === 'download'),
+  )
   return index < 0 ? null : index + 1
+}
+
+/** Whether a specific game folder is actively compressing/decompressing or waiting in the queue. */
+export function compressionQueueState(
+  queue: DownloadQueue,
+  root: string | null | undefined,
+): 'active' | 'queued' | null {
+  if (!root) return null
+  const matches = (item: DownloadQueue['active']) =>
+    Boolean(
+      item &&
+      (item.kind === 'compress' || item.kind === 'decompress') &&
+      item.targetRoot === root,
+    )
+  if (matches(queue.active)) return 'active'
+  if (queue.pending.some(matches)) return 'queued'
+  return null
 }

@@ -5,6 +5,7 @@ use crate::modules::auth::adapters::steam::account::*;
 use crate::modules::clients::adapters::steam::common::install::{
     find_game_executable, valid_app_id,
 };
+use crate::modules::clients::adapters::steam::common::{library_paths, manifest::SteamInstall};
 use crate::modules::clients::adapters::steam::windows::*;
 use crate::modules::compatibility::adapters::wine::WineProfile;
 use crate::modules::library::adapters::steam::catalog::{self as steam_catalog};
@@ -132,14 +133,11 @@ pub(crate) fn prepare_and_run_download(
         )?
     };
     if outcome == DownloadOutcome::Completed {
-        let _ = app.emit(
-            "steam-download-progress",
-            json!({
-                "key": key,
-                "label": label,
-                "done": true,
-                "progress": { "phase": "Ready", "component": label, "message": "Installed" }
-            }),
+        emit_game_progress(
+            app,
+            key,
+            label,
+            json!({ "phase": "Installing", "component": label, "message": "Installing files" }),
         );
     }
     Ok(outcome)
@@ -162,13 +160,11 @@ pub fn play(repo: &GameRepository, app_id: &str) -> Result<String, String> {
         return Err("Steam app id must be a number".into());
     }
     let libraries = play_library_paths(repo);
-    let library = install_index(&libraries);
-    let executable =
-        crate::modules::clients::adapters::steam::native::installed::executable_in_libraries(
-            app_id,
-            &libraries,
-            &orbit_install_dirs(app_id),
-        )
+    let library = library_paths::find_install(&libraries, app_id);
+    let executable = orbit_install_dirs(app_id)
+        .iter()
+        .find_map(|dir| find_game_executable(dir))
+        .or_else(|| library.as_ref().map(|(_, executable)| executable.clone()))
         .or_else(|| {
             crate::modules::clients::adapters::steam::native::installed::executable_from_manifest(
                 app_id,
@@ -189,7 +185,13 @@ pub fn play(repo: &GameRepository, app_id: &str) -> Result<String, String> {
         .ok_or("Download the game before playing")?;
     let runtime = play_wine_binary(repo)
         .ok_or("Install a Windows compatibility runtime in Settings before playing this game")?;
-    save_install(repo, app_id, &executable, &runtime, &library)
+    save_install(
+        repo,
+        app_id,
+        &executable,
+        &runtime,
+        library.as_ref().map(|(install, _)| install),
+    )
 }
 
 /// Saves a finished Orbit download as a library installation, so the title
@@ -204,13 +206,7 @@ pub fn register_download(repo: &GameRepository, app_id: &str) -> Result<String, 
         .find_map(|dir| find_game_executable(dir))
         .ok_or("The download finished without a game executable")?;
     let runtime = play_wine_binary(repo).unwrap_or_default();
-    save_install(
-        repo,
-        app_id,
-        &executable,
-        &runtime,
-        &crate::modules::clients::adapters::steam::common::manifest::SteamInstallIndex::default(),
-    )
+    save_install(repo, app_id, &executable, &runtime, None)
 }
 
 /// Sizes Steam recorded for an Orbit-managed install, read from the
@@ -237,24 +233,19 @@ pub fn orbit_install_sizes(
         .unwrap_or_default()
 }
 
-pub(crate) fn save_install(
+fn save_install(
     repo: &GameRepository,
     app_id: &str,
     executable: &Path,
     runtime: &Path,
-    library: &crate::modules::clients::adapters::steam::common::manifest::SteamInstallIndex,
+    library: Option<&SteamInstall>,
 ) -> Result<String, String> {
     let title = stored_entries(repo)?
         .into_iter()
         .find(|entry| entry.app_id == app_id)
         .map(|entry| entry.title)
         .filter(|title| !steam_catalog::is_placeholder_title(title, app_id))
-        .or_else(|| {
-            library
-                .by_id
-                .get(app_id)
-                .map(|install| install.title.clone())
-        })
+        .or_else(|| library.map(|install| install.title.clone()))
         .unwrap_or_else(|| format!("Steam {app_id}"));
     let imported = ImportedGame {
         stable_key: format!("steam-windows:{app_id}"),
@@ -278,12 +269,9 @@ pub(crate) fn save_install(
             icon: None,
         },
         total_playtime_seconds: 0,
-        install_size_bytes: orbit_install_sizes(app_id).size_on_disk.or_else(|| {
-            library
-                .by_id
-                .get(app_id)
-                .and_then(|install| install.size_on_disk)
-        }),
+        install_size_bytes: orbit_install_sizes(app_id)
+            .size_on_disk
+            .or_else(|| library.and_then(|install| install.size_on_disk)),
         achievements: Vec::new(),
     };
     let upserted = repo

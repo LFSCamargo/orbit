@@ -53,7 +53,14 @@ export function OrbitToast({
       )}
       <div className="grid min-w-0 flex-1 gap-1">
         <div className="flex items-baseline justify-between gap-3">
-          <strong className="truncate text-[13px] font-[650]">{title}</strong>
+          <strong
+            className={clsx(
+              'text-[13px] font-[650]',
+              kind === 'error' ? '[overflow-wrap:anywhere]' : 'truncate',
+            )}
+          >
+            {title}
+          </strong>
           {kind === 'progress' && value !== null && (
             <span className="shrink-0 text-[11px] tabular-nums text-white/70">
               {Math.round(value)}%
@@ -66,7 +73,7 @@ export function OrbitToast({
           </p>
         )}
         {message && (
-          <p className="m-0 text-[12px] tabular-nums leading-[1.45] text-white/70">
+          <p className="m-0 whitespace-pre-line text-[12px] tabular-nums leading-[1.45] text-white/70 [overflow-wrap:anywhere]">
             {message}
           </p>
         )}

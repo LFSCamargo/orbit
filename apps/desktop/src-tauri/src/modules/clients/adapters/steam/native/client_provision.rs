@@ -95,7 +95,9 @@ pub fn ensure_shared(runtimes_root: &Path) -> Result<PathBuf, String> {
         let package = manifest_package(&manifest, name)
             .ok_or(format!("Steam client manifest has no {name}"))?;
         if !is_safe_package_file(&package.file) {
-            return Err(format!("Steam client manifest has invalid package file for {name}"));
+            return Err(format!(
+                "Steam client manifest has invalid package file for {name}"
+            ));
         }
         let zip_path = scratch.join(format!("{name}.zip"));
         crate::utils::http::download_sha256(

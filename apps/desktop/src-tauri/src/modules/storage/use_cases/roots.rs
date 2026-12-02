@@ -46,7 +46,7 @@ pub fn lexical_root(path: &Path) -> Option<PathBuf> {
             parent.and_then(name).unwrap_or_default(),
             grand.and_then(name).unwrap_or_default(),
         );
-        if up == "common" && top.eq_ignore_ascii_case("steamapps") {
+        if up.eq_ignore_ascii_case("common") && top.eq_ignore_ascii_case("steamapps") {
             return Some(ancestor.to_path_buf());
         }
         if own == "install" && up.starts_with("steam-") && top == "games" {

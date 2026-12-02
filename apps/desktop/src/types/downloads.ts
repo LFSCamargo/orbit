@@ -1,10 +1,19 @@
 export type SteamDownloadPlatform = 'macos' | 'windows'
+type QueueTaskKind = 'download' | 'compress' | 'decompress'
 
 export interface QueuedDownload {
   appId: string
   title: string
   coverUrl: string | null
   paused: boolean
+  /** Opt-in: compress the game folder once the download + install finish. */
+  compress?: boolean
+  /** Whether this queue item downloads a game or compresses/decompresses a folder. */
+  kind?: QueueTaskKind
+  /** Canonical game folder path for standalone compression tasks. */
+  targetRoot?: string | null
+  /** Optional Steam app id for artwork on standalone compression rows. */
+  steamAppId?: string | null
   platform?: SteamDownloadPlatform | null
 }
 
@@ -18,6 +27,7 @@ export interface DownloadQueue {
 
 /** A place a Steam game can be installed: This Mac or a folder the person added. */
 export interface InstallLocation {
+  apfs?: boolean
   /** `this-mac`, or the folder's path. */
   id: string
   label: string

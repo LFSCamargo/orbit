@@ -15,7 +15,10 @@ export function DownloadStepTrack({
    * while downloading or installing files. */
   fraction: number | null
 }) {
-  const measured = step.label === 'Downloading' || step.label === 'Installing files'
+  const measured =
+    step.label === 'Downloading' ||
+    step.label === 'Installing' ||
+    step.label === 'Compressing'
   const currentFill = measured && fraction !== null ? fraction : 50
   return (
     <ol

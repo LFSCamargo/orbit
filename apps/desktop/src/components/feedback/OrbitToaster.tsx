@@ -6,10 +6,11 @@ export function OrbitToaster() {
     <Toaster
       position="bottom-right"
       offset={{ bottom: 64, right: 24 }}
+      expand
       gap={10}
       visibleToasts={4}
       toastOptions={{ unstyled: true }}
-      style={{ zIndex: 120 }}
+      style={{ zIndex: 310 }}
     />
   )
 }

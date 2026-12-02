@@ -33,6 +33,14 @@ pub(crate) fn install_from_manifest(
     app_id: &str,
     fallback_title: &str,
 ) -> Option<SteamInstall> {
+    install_with_executable(steamapps, app_id, fallback_title).map(|(install, _)| install)
+}
+
+pub(crate) fn install_with_executable(
+    steamapps: &Path,
+    app_id: &str,
+    fallback_title: &str,
+) -> Option<(SteamInstall, PathBuf)> {
     let manifest = manifest_path(steamapps, app_id);
     let manifest = manifest.canonicalize().ok()?;
     if !manifest.starts_with(steamapps.canonicalize().ok()?) {
@@ -61,14 +69,17 @@ pub(crate) fn install_from_manifest(
     if !canonical.is_dir() {
         return None;
     }
-    find_game_executable(&canonical)?;
+    let executable = find_game_executable(&canonical)?;
     let size_on_disk = field(&content, "SizeOnDisk").and_then(|value| value.parse().ok());
-    Some(SteamInstall {
-        app_id: app_id.to_string(),
-        title,
-        install_dir: canonical,
-        size_on_disk,
-    })
+    Some((
+        SteamInstall {
+            app_id: app_id.to_string(),
+            title,
+            install_dir: canonical,
+            size_on_disk,
+        },
+        executable,
+    ))
 }
 
 /// The validated `installdir` of one app's manifest, wherever that manifest

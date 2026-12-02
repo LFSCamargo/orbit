@@ -75,3 +75,31 @@ it('can be dismissed', async () => {
     timeout: 2_000,
   })
 })
+
+it('keeps an installation error readable beside another active transfer', async () => {
+  render(<OrbitToaster />)
+  const title = 'Resident Evil 7 Biohazard'
+  act(() => {
+    notify.progress({
+      id: 'steam:418370',
+      title,
+      caption: 'Step 3 of 3 · Installing',
+      value: null,
+    })
+    notify.progress({ id: 'steam:other', title: 'Another download', value: 25 })
+  })
+  await screen.findByRole('progressbar', { name: title })
+  act(() => {
+    notify.error(
+      { title: title + ' did not finish', message: 'The install drive disconnected.' },
+      { id: 'steam:418370' },
+    )
+  })
+  const error = await screen.findByRole('alert')
+  expect(error).toHaveTextContent('The install drive disconnected.')
+  expect(screen.queryByRole('progressbar', { name: title })).toBeNull()
+  expect(screen.getByRole('progressbar', { name: 'Another download' })).toBeVisible()
+  await waitFor(() =>
+    expect(error.closest('[data-sonner-toast]')).toHaveAttribute('data-expanded', 'true'),
+  )
+})

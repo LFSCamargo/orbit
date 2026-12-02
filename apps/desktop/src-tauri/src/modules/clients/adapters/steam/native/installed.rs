@@ -74,22 +74,6 @@ fn gamehub_steamapps(home: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-pub fn executable_in_libraries(
-    app_id: &str,
-    library_paths: &[String],
-    orbit_dirs: &[PathBuf],
-) -> Option<PathBuf> {
-    for dir in orbit_dirs {
-        if let Some(exe) = find_game_executable(dir) {
-            return Some(exe);
-        }
-    }
-    steam_library_paths::index(library_paths)
-        .by_id
-        .get(app_id)
-        .and_then(|install| find_game_executable(&install.install_dir))
-}
-
 /// The game's folder in a library, named by a manifest kept elsewhere (the
 /// game container's own Steam). Used when the library lost its manifest.
 pub fn executable_from_manifest(
@@ -329,20 +313,24 @@ mod tests {
         .unwrap();
         let paths = library_paths(Some(&home), None, &[]);
         assert_eq!(
-            executable_in_libraries("10", &paths, &[])
+            steam_library_paths::find_install(&paths, "10")
+                .map(|(_, executable)| executable)
                 .unwrap()
                 .file_name()
                 .unwrap(),
             "Game.exe"
         );
         assert_eq!(
-            executable_in_libraries("20", &paths, &[])
+            steam_library_paths::find_install(&paths, "20")
+                .map(|(_, executable)| executable)
                 .unwrap()
                 .file_name()
                 .unwrap(),
             "Other.exe"
         );
-        assert!(executable_in_libraries("11", &paths, &[]).is_none());
+        assert!(steam_library_paths::find_install(&paths, "11")
+            .map(|(_, executable)| executable)
+            .is_none());
         let _ = fs::remove_dir_all(home);
     }
 
@@ -388,7 +376,9 @@ mod tests {
             ("RESIDENT EVIL 2 BIOHAZARD RE2", "re2.exe"),
         ] {
             fs::create_dir_all(common.join(dir)).unwrap();
-            fs::write(common.join(dir).join(exe), vec![0u8; 2 * 1024 * 1024]).unwrap();
+            let mut exe_bytes = vec![0u8; 2 * 1024 * 1024];
+            exe_bytes[..2].copy_from_slice(b"MZ");
+            fs::write(common.join(dir).join(exe), exe_bytes).unwrap();
         }
         let libraries = vec![common.to_string_lossy().into_owned()];
         assert!(executable_by_installdir("GodOfWar", &libraries)

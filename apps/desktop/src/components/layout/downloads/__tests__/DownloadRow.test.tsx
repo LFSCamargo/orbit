@@ -44,7 +44,7 @@ it('reads a large download like Steam: amount, exact percent, speed, time left a
     '34m left · On disk 3.7 GB of 188.9 GB · Elapsed 10:00',
   )
   expect(screen.getByTestId('download-speed-graph')).toHaveTextContent('Peak 58.3 MB/s')
-  expect(screen.getByRole('list', { name: 'Step 5 of 7: Downloading' })).toBeTruthy()
+  expect(screen.getByRole('list', { name: 'Step 2 of 3: Downloading' })).toBeTruthy()
 })
 
 it('shows real progress before bytes flow instead of a spinner', () => {
@@ -53,6 +53,7 @@ it('shows real progress before bytes flow instead of a spinner', () => {
     <DownloadRow
       task={{
         ...base,
+        compress: true,
         progress: {
           phase: 'Installing',
           component: 'God of War Ragnarök',
@@ -67,16 +68,15 @@ it('shows real progress before bytes flow instead of a spinner', () => {
   )
   const bar = screen.getByRole('progressbar', { name: 'God of War Ragnarök progress' })
   expect(bar).not.toHaveAttribute('data-indeterminate')
-  expect(screen.getByText('Starting download')).toBeTruthy()
+  expect(screen.getByText('Reserving Space / Signing into Steam')).toBeTruthy()
   expect(
-    screen.getByRole('list', { name: 'Step 3 of 7: Starting download' }),
+    screen.getByRole('list', {
+      name: 'Step 1 of 4: Reserving Space / Signing into Steam',
+    }),
   ).toBeTruthy()
   const states = screen.getByTestId('download-step-track').querySelectorAll('li')
   expect([...states].map((step) => step.dataset.state)).toEqual([
-    'done',
-    'done',
     'current',
-    'todo',
     'todo',
     'todo',
     'todo',
@@ -87,6 +87,33 @@ it('shows real progress before bytes flow instead of a spinner', () => {
     .getByTestId('download-step-track')
     .querySelector('[data-state="current"] span') as HTMLElement
   expect(current.style.width).toBe('50%')
+})
+
+it('shows Stage 4 Compressing with measured progress on opted-in downloads', () => {
+  render(
+    <DownloadRow
+      task={{
+        ...base,
+        compress: true,
+        progress: {
+          phase: 'Compressing',
+          component: 'God of War Ragnarök',
+          message: 'Compressing game files',
+          downloadedBytes: 25_000_000_000,
+          totalBytes: 100_000_000_000,
+        },
+      }}
+      appId="2322010"
+      order={0}
+    />,
+  )
+  expect(screen.getByText('Compressing')).toBeTruthy()
+  expect(screen.getByText(/25\.0 GB of 100\.0 GB/)).toBeTruthy()
+  expect(screen.getByRole('list', { name: 'Step 4 of 4: Compressing' })).toBeTruthy()
+  const current = screen
+    .getByTestId('download-step-track')
+    .querySelector('[data-state="current"] span') as HTMLElement
+  expect(current.style.width).toBe('25%')
 })
 
 it('marks a finished download as installed without timing or steps', () => {

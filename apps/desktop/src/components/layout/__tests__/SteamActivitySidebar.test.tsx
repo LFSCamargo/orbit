@@ -204,7 +204,7 @@ it('shows cover, bytes and a live bar for the active download, with pause', asyn
   expect(bar).toHaveAttribute('aria-valuenow', '25')
   expect(screen.getByText('Downloading')).toBeTruthy()
   expect(screen.getByText(/25\.0 MB of 100\.0 MB/)).toBeTruthy()
-  expect(screen.getByRole('list', { name: 'Step 5 of 7: Downloading' })).toBeTruthy()
+  expect(screen.getByRole('list', { name: 'Step 2 of 3: Downloading' })).toBeTruthy()
   fireEvent.click(await screen.findByRole('button', { name: 'Pause Dota 2' }))
   expect(pauseActiveDownload).toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Cancel Dota 2' }))
@@ -250,9 +250,11 @@ it('shows the step as soon as sign-in ends, with speed, elapsed and time left', 
       message: 'Starting download',
     })
   })
-  expect(screen.getByText('Starting download')).toBeTruthy()
+  expect(screen.getByText('Reserving Space / Signing into Steam')).toBeTruthy()
   expect(
-    screen.getByRole('list', { name: 'Step 3 of 7: Starting download' }),
+    screen.getByRole('list', {
+      name: 'Step 1 of 3: Reserving Space / Signing into Steam',
+    }),
   ).toBeTruthy()
   vi.useRealTimers()
 })
@@ -282,12 +284,69 @@ it('lists the queue in order and can run, resume or remove a title', async () =>
   expect(within(rows[0]).getByText('Counter-Strike 2')).toBeTruthy()
   expect(within(rows[1]).getByText('Team Fortress 2')).toBeTruthy()
   expect(within(rows[0]).getByText('Paused')).toBeTruthy()
+  expect(within(rows[1]).getByText('Queued for downloading')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Resume Counter-Strike 2' }))
   expect(startQueuedDownloadNow).toHaveBeenCalledWith('730')
   fireEvent.click(
     screen.getByRole('button', { name: 'Remove Team Fortress 2 from the queue' }),
   )
   expect(removeQueuedDownload).toHaveBeenCalledWith('440')
+})
+
+it('shows active compression in Downloads and queued compression in Queue', async () => {
+  status.mockResolvedValue(AUTHORIZED)
+  const activeKey = 'compress:/Volumes/HDD/Orbit Games/steamapps/common/GameA'
+  const queuedKey = 'compress:/Volumes/HDD/Orbit Games/steamapps/common/GameB'
+  queue.mockResolvedValue({
+    active: {
+      appId: activeKey,
+      title: 'Game A',
+      coverUrl: null,
+      paused: false,
+      kind: 'compress',
+      targetRoot: '/Volumes/HDD/Orbit Games/steamapps/common/GameA',
+      steamAppId: '3764200',
+    },
+    pending: [
+      {
+        appId: queuedKey,
+        title: 'Game B',
+        coverUrl: null,
+        paused: false,
+        kind: 'compress',
+        targetRoot: '/Volumes/HDD/Orbit Games/steamapps/common/GameB',
+      },
+      queued('440', 'Team Fortress 2'),
+    ],
+  })
+  useDownloadStore.setState({
+    tasks: {
+      [activeKey]: {
+        key: activeKey,
+        label: 'Game A',
+        startedAt: '2026-11-13T00:00:00.000Z',
+        progress: {
+          phase: 'Compressing',
+          component: 'Game A',
+          message: 'Compressing game files',
+          downloadedBytes: 25_000_000_000,
+          totalBytes: 50_000_000_000,
+        },
+      },
+    },
+    failures: {},
+  })
+  renderSidebar()
+  expect(screen.getByText('Game A')).toBeTruthy()
+  expect(screen.getByText('Compressing')).toBeTruthy()
+  expect(screen.getByText(/25\.0 GB of 50\.0 GB/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel Game A' }))
+  expect(removeQueuedDownload).toHaveBeenCalledWith(activeKey)
+
+  const rows = await screen.findAllByTestId('queue-row')
+  expect(rows).toHaveLength(2)
+  expect(within(rows[0]).getByText('Queued for compressing')).toBeTruthy()
+  expect(within(rows[1]).getByText('Queued for downloading')).toBeTruthy()
 })
 
 it('clears finished downloads on request and closes on back', async () => {
@@ -372,7 +431,7 @@ it('suggests played games that are not installed, and installs Steam ones', asyn
   const picker = await screen.findByRole('dialog', { name: 'Install Dota 2' })
   await within(picker).findByRole('radio', { name: /This Mac/ })
   fireEvent.click(within(picker).getByRole('button', { name: 'Install' }))
-  expect(enqueueSteamDownload).toHaveBeenCalledWith('570', 'this-mac', 'windows')
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('570', 'this-mac', 'windows', false)
 })
 
 it('keeps the header and close button fixed while the sections scroll', async () => {

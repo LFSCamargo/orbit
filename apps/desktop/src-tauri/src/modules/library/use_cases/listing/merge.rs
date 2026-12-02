@@ -92,7 +92,10 @@ fn installation(game: &Game) -> Installation {
         LaunchConfiguration::CustomCommand { executable, .. } => Some(executable.clone()),
         _ => None,
     };
-    let available = path.as_ref().is_none_or(|path| Path::new(path).exists());
+    let available = path.as_ref().is_none_or(|path| {
+        let p = Path::new(path);
+        p.exists() && !crate::utils::paths::is_macos_metadata_file(p)
+    });
     let path = path.map(|path| {
         Path::new(&path)
             .canonicalize()
@@ -377,22 +380,43 @@ pub fn attach_windows_installs(entries: &mut [LibraryEntry], index: &SteamInstal
         {
             continue;
         }
-        let game_id = entry
-            .installations
-            .iter()
-            .find(|item| item.launch_type == "wine")
-            .map(|item| item.game_id.clone())
-            .unwrap_or_else(|| entry.game.id.clone());
-        entry.installations.push(Installation {
-            id: format!("{app_id}:windows:{path}"),
-            game_id,
-            platform: GamePlatform::Windows,
-            path: Some(path),
-            available: true,
-            launch_type: "wine".into(),
-            size_bytes: install.size_on_disk,
-            download_size_bytes: None,
+        let install_root = install
+            .install_dir
+            .canonicalize()
+            .unwrap_or_else(|_| install.install_dir.clone());
+        let stale_sidecar = entry.installations.iter_mut().find(|item| {
+            item.launch_type == "wine"
+                && item.path.as_deref().is_some_and(|existing| {
+                    let existing_path = Path::new(existing);
+                    crate::utils::paths::is_macos_metadata_file(existing_path)
+                        && existing_path.starts_with(&install_root)
+                })
         });
+        if let Some(stale) = stale_sidecar {
+            stale.id = format!("{app_id}:windows:{path}");
+            stale.path = Some(path);
+            stale.available = true;
+            if stale.size_bytes.is_none() {
+                stale.size_bytes = install.size_on_disk;
+            }
+        } else {
+            let game_id = entry
+                .installations
+                .iter()
+                .find(|item| item.launch_type == "wine")
+                .map(|item| item.game_id.clone())
+                .unwrap_or_else(|| entry.game.id.clone());
+            entry.installations.push(Installation {
+                id: format!("{app_id}:windows:{path}"),
+                game_id,
+                platform: GamePlatform::Windows,
+                path: Some(path),
+                available: true,
+                launch_type: "wine".into(),
+                size_bytes: install.size_on_disk,
+                download_size_bytes: None,
+            });
+        }
         entry.installations.sort_by_key(|item| {
             (
                 !item.available,
@@ -448,7 +472,8 @@ pub fn is_orbit_managed(path: Option<&str>) -> bool {
 pub fn is_uninstallable(path: Option<&str>) -> bool {
     is_orbit_managed(path)
         || path.is_some_and(|path| {
-            path.contains("/steamapps/common/") && !path.contains("/steam-windows/")
+            let lower = path.to_ascii_lowercase();
+            lower.contains("/steamapps/common/") && !lower.contains("/steam-windows/")
         })
 }
 
@@ -821,6 +846,50 @@ mod tests {
         assert_eq!(entries[0].installations[0].platform, GamePlatform::Windows);
         attach_windows_installs(&mut entries, &index);
         assert_eq!(entries[0].installations.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn appledouble_stored_wine_path_is_unavailable_and_replaced_by_real_executable() {
+        let root = std::env::temp_dir().join(format!("orbit-sidecar-{}", uuid::Uuid::new_v4()));
+        let common = root.join("steamapps/common/Resident Evil Requiem");
+        std::fs::create_dir_all(&common).unwrap();
+        let sidecar = common.join("._InstallerMessage.exe");
+        let real_exe = common.join("re9.exe");
+        std::fs::write(&sidecar, [0x00, 0x05, 0x16, 0x07]).unwrap();
+        std::fs::write(&real_exe, b"MZ").unwrap();
+
+        let mut stored = game("re9-row", Some("3764200"), GamePlatform::Windows);
+        stored.launch_config = LaunchConfiguration::Wine {
+            profile: crate::modules::compatibility::adapters::wine::WineProfile {
+                executable: sidecar.to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+        };
+        let mut entries = merge(vec![stored], vec![]);
+        assert_eq!(entries[0].installations.len(), 1);
+        assert!(
+            !entries[0].installations[0].available,
+            "AppleDouble sidecars must never appear as available installations"
+        );
+
+        let mut index = SteamInstallIndex::default();
+        index.by_id.insert(
+            "3764200".into(),
+            crate::modules::clients::adapters::steam::common::manifest::SteamInstall {
+                app_id: "3764200".into(),
+                title: "Resident Evil Requiem".into(),
+                install_dir: common.canonicalize().unwrap(),
+                size_on_disk: Some(1234),
+            },
+        );
+        attach_windows_installs(&mut entries, &index);
+        assert_eq!(entries[0].installations.len(), 1);
+        assert!(entries[0].installations[0].available);
+        assert!(entries[0].installations[0]
+            .path
+            .as_deref()
+            .is_some_and(|p| p.ends_with("re9.exe")));
         let _ = std::fs::remove_dir_all(root);
     }
 }

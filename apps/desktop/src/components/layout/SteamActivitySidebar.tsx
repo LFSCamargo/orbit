@@ -58,8 +58,13 @@ export function SteamActivitySidebar({ onClose }: { onClose: () => void }) {
     select: (page) => playedNotInstalled(page.entries),
   })
   const queuedIds = new Set(
-    [queue.active?.appId, ...queue.pending.map((item) => item.appId)].filter(Boolean),
+    [queue.active, ...queue.pending]
+      .filter((item) => item && (!item.kind || item.kind === 'download'))
+      .map((item) => item!.appId),
   )
+  const hasActivity =
+    downloads.length > 0 || failed.length > 0 || queue.pending.length > 0
+  const showActivitySections = !status.data || connected || hasActivity
 
   return (
     <Drawer
@@ -69,20 +74,27 @@ export function SteamActivitySidebar({ onClose }: { onClose: () => void }) {
       closeLabel="Close downloads"
       onClose={onClose}
     >
-      {status.data && !connected ? (
+      {status.data && !connected && (
         <DrawerReveal index={1}>
           <ConnectSteamCard />
         </DrawerReveal>
-      ) : (
+      )}
+      {showActivitySections && (
         <>
-          <DrawerReveal index={1}>
-            <LiveNetworkCard />
-          </DrawerReveal>
+          {connected && (
+            <DrawerReveal index={1}>
+              <LiveNetworkCard />
+            </DrawerReveal>
+          )}
+          {!status.data && (
+            <DrawerReveal index={1}>
+              <LiveNetworkCard />
+            </DrawerReveal>
+          )}
 
           <DrawerReveal
             as="section"
             index={2}
-
             className="grid gap-2"
             aria-label="Active downloads"
           >
@@ -99,22 +111,30 @@ export function SteamActivitySidebar({ onClose }: { onClose: () => void }) {
               />
             )}
             {downloads.map((task, index) => {
-              const appId = steamAppId(task.key)
+              const isCompression = task.key.startsWith('compress:')
+              const steamId = steamAppId(task.key)
               const running = task.progress?.phase !== 'Ready'
-              const isQueued = appId !== null && queue.active?.appId === appId
+              const isQueued = isCompression
+                ? queue.active?.appId === task.key
+                : steamId !== null && queue.active?.appId === steamId
+              const artworkAppId =
+                steamId ?? (isQueued ? (queue.active?.steamAppId ?? null) : null)
+              const cancelTarget = isCompression ? task.key : steamId
               return (
                 <DownloadRow
                   key={task.key}
                   task={task}
-                  appId={appId}
+                  appId={artworkAppId}
                   coverUrl={isQueued ? queue.active?.coverUrl : null}
                   order={10 + index}
                   onPause={
-                    isQueued && running ? () => void pauseActiveDownload() : undefined
+                    !isCompression && isQueued && running
+                      ? () => void pauseActiveDownload()
+                      : undefined
                   }
                   onCancel={
-                    isQueued && running
-                      ? () => void removeQueuedDownload(appId)
+                    cancelTarget && (isQueued || isCompression) && running
+                      ? () => void removeQueuedDownload(cancelTarget)
                       : undefined
                   }
                   onDismiss={running ? undefined : () => clear(task.key)}
@@ -137,9 +157,11 @@ export function SteamActivitySidebar({ onClose }: { onClose: () => void }) {
                       aria-label="Retry download"
                       className={ICON_BUTTON}
                       onClick={() => {
-                        const platform = useDownloadStore.getState().platforms[key]
+                        const state = useDownloadStore.getState()
+                        const platform = state.platforms[key]
+                        const compress = state.compressOptions[key]
                         clear(key)
-                        void enqueueSteamDownload(appId, undefined, platform)
+                        void enqueueSteamDownload(appId, undefined, platform, compress)
                       }}
                     >
                       <RotateCw size={14} />

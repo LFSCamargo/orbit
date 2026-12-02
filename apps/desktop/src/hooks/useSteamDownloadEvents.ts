@@ -12,9 +12,11 @@ interface SteamDownloadEvent {
   error?: string
   /** Cancelled or paused by the person; not a failure. */
   stopped?: boolean
+  /** Opt-in: this download also includes Stage 4 (Compressing). */
+  compress?: boolean
 }
 
-/** Applies native SteamCMD / Steam setup progress to the shared download tracker. */
+/** Applies native Steam / compression progress to the shared download tracker. */
 export function useSteamDownloadEvents() {
   const start = useDownloadStore((state) => state.start)
   const update = useDownloadStore((state) => state.update)
@@ -27,7 +29,7 @@ export function useSteamDownloadEvents() {
     let active = true
     let unlisten: (() => void) | undefined
     void listen<SteamDownloadEvent>('steam-download-progress', (event) => {
-      const { key, label, progress, done, error, stopped } = event.payload
+      const { key, label, progress, done, error, stopped, compress } = event.payload
       if (error) {
         fail(key, error)
         return
@@ -36,9 +38,12 @@ export function useSteamDownloadEvents() {
         clear(key)
         return
       }
-      if (!useDownloadStore.getState().tasks[key]) start({ key, label })
-      if (progress) update(key, progress)
-      if (done) finish(key)
+      if (!useDownloadStore.getState().tasks[key]) start({ key, label, compress })
+      if (progress) update(key, progress, { compress })
+      if (done) {
+        const readyMessage = progress?.phase === 'Ready' ? progress.message : undefined
+        finish(key, readyMessage)
+      }
     })
       .then((stop) => {
         if (active) unlisten = stop

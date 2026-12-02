@@ -35,10 +35,22 @@ export function progressLines(task: DownloadTask): {
       : null
   const left = timeLeft(task.progress, task.rate ?? null)
   const remaining = left === null ? null : `${formatTimeLeft(left)} left`
-  if (!step) return { message: bytes ?? downloadStatus(task) }
+  if (!step) {
+    if (task.progress?.phase === 'Compressing') {
+      const caption = task.progress.message?.startsWith('Decompressing')
+        ? 'Decompressing'
+        : 'Compressing'
+      return { caption, message: bytes ?? undefined }
+    }
+    return { message: bytes ?? downloadStatus(task) }
+  }
   return {
     caption: `Step ${step.index} of ${step.count} · ${step.label}`,
-    message: [speed, bytes, remaining].filter(Boolean).join(' · ') || undefined,
+    message:
+      [speed, bytes, remaining].filter(Boolean).join(' · ') ||
+      (task.progress?.phase === 'Installing' && step.index === 3
+        ? task.progress.message
+        : undefined),
   }
 }
 

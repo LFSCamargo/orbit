@@ -36,7 +36,7 @@ it('shows one progress toast per transfer and finishes it as success', () => {
   expect(notify.progress).toHaveBeenLastCalledWith({
     id: 'steam:312990',
     title: 'The Expendabros',
-    caption: 'Step 2 of 7 · Signing in to Steam',
+    caption: 'Step 1 of 3 · Reserving Space / Signing into Steam',
     message: undefined,
     value: null,
   })
@@ -56,7 +56,7 @@ it('shows one progress toast per transfer and finishes it as success', () => {
   expect(notify.progress).toHaveBeenLastCalledWith({
     id: 'steam:312990',
     title: 'The Expendabros',
-    caption: 'Step 5 of 7 · Downloading',
+    caption: 'Step 2 of 3 · Downloading',
     message: '12.3 MB/s · 64.0 MB / 128.0 MB · 6s left',
     value: 50,
   })
@@ -106,4 +106,17 @@ it('stays quiet while onboarding shows its own install progress', async () => {
   useDownloadStore.getState().fail('component:dxmt:v1', 'still offline')
   expect(notify.error).toHaveBeenCalledTimes(1)
   cleanup()
+})
+
+it('includes the installer detail when there are no transfer metrics', () => {
+  const detail = 'Waiting for the game files on the external drive'
+  const installing = task({
+    phase: 'Installing',
+    component: 'steam',
+    message: detail,
+  })
+  syncDownloadToasts(empty, { tasks: { [installing.key]: installing }, failures: {} })
+  expect(notify.progress).toHaveBeenCalledWith(
+    expect.objectContaining({ message: detail }),
+  )
 })

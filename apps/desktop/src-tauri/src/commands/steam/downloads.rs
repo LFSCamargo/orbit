@@ -19,12 +19,20 @@ pub async fn enqueue_steam_download(
     app_id: String,
     location: Option<String>,
     platform: Option<String>,
+    compress: Option<bool>,
 ) -> Result<(), String> {
     let target = crate::modules::storage::adapters::steam::mac_download::parse_download_platform(
         platform.as_deref(),
     )?;
+    let compress = compress.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        installer(&GameProvider::Steam)?.download(&app, &app_id, location.as_deref(), target)
+        installer(&GameProvider::Steam)?.download(
+            &app,
+            &app_id,
+            location.as_deref(),
+            target,
+            compress,
+        )
     })
     .await
     .map_err(|_| "Steam download failed to queue".to_string())?
@@ -86,9 +94,17 @@ pub async fn list_install_locations() -> Result<Vec<InstallLocation>, String> {
 }
 
 #[tauri::command]
-pub async fn add_install_location(app: AppHandle, path: String) -> Result<InstallLocation, String> {
+pub async fn add_install_location(
+    app: AppHandle,
+    path: String,
+    replace_id: Option<String>,
+) -> Result<InstallLocation, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        install_locations::add(&app.state::<AppState>().repo, std::path::Path::new(&path))
+        install_locations::add(
+            &app.state::<AppState>().repo,
+            std::path::Path::new(&path),
+            replace_id.as_deref(),
+        )
     })
     .await
     .map_err(|_| "Could not add install location".to_string())?

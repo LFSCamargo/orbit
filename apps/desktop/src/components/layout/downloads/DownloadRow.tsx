@@ -60,7 +60,16 @@ export function DownloadRow({
   const rate = task.rate ?? null
   const left = timeLeft(progress, rate)
 
-  const phase = done ? 'Installed' : (step?.label ?? downloadStatus(task))
+  const phase = done
+    ? task.progress?.phase === 'Ready' && task.progress.message
+      ? task.progress.message
+      : 'Installed'
+    : (step?.label ??
+      (progress?.phase === 'Compressing'
+        ? progress.message?.startsWith('Decompressing')
+          ? 'Decompressing'
+          : 'Compressing'
+        : downloadStatus(task)))
   const amount =
     progress && 'totalBytes' in progress
       ? amountOf(progress.downloadedBytes, progress.totalBytes)

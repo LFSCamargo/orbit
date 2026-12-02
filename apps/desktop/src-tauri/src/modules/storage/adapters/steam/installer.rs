@@ -29,6 +29,7 @@ fn queue_item(
     app_id: &str,
     repair: bool,
     platform: Option<GamePlatform>,
+    compress: bool,
 ) -> Result<QueuedDownload, String> {
     let title = crate::modules::library::adapters::steam::windows_library::stored_entries(repo)?
         .into_iter()
@@ -42,6 +43,10 @@ fn queue_item(
         title,
         paused: false,
         repair,
+        compress,
+        kind: download_queue::QueueTaskKind::Download,
+        target_root: None,
+        steam_app_id: None,
         platform,
     })
 }
@@ -53,6 +58,7 @@ impl GameInstaller for SteamInstaller {
         app_id: &str,
         location: Option<&str>,
         platform: Option<GamePlatform>,
+        compress: bool,
     ) -> Result<(), String> {
         let state = app.state::<AppState>();
         let app_id = app_id.to_string();
@@ -77,7 +83,13 @@ impl GameInstaller for SteamInstaller {
         }
         download_queue::enqueue(
             &app,
-            queue_item(&state.repo, &app_id, false, Some(resolved_platform))?,
+            queue_item(
+                &state.repo,
+                &app_id,
+                false,
+                Some(resolved_platform),
+                compress,
+            )?,
         )
     }
 
@@ -102,7 +114,7 @@ impl GameInstaller for SteamInstaller {
             RepairStart::Queued(resolved_platform) => {
                 download_queue::enqueue(
                     &app,
-                    queue_item(&state.repo, &app_id, true, Some(resolved_platform))?,
+                    queue_item(&state.repo, &app_id, true, Some(resolved_platform), false)?,
                 )?;
                 Ok(UpdateStart::Queued)
             }
@@ -149,7 +161,7 @@ impl GameInstaller for SteamInstaller {
         }
         let report = uninstall::execute(&plan)?;
         uninstall::forget_installs(&state.repo, &plan)?;
-        crate::modules::storage::use_cases::locations::forget_app(&state.repo, &app_id);
+        crate::modules::storage::use_cases::locations::forget_app(&state.repo, &app_id)?;
         download_queue::forget_download_size(&state.repo, &app_id);
         crate::modules::storage::use_cases::disk::invalidate();
         crate::modules::storage::use_cases::roots::forget_measurements();

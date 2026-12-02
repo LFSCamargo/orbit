@@ -28,6 +28,7 @@ pub struct InstallLocation {
     pub path: Option<String>,
     /// The folder (its drive) is connected and writable.
     pub available: bool,
+    pub apfs: bool,
     pub free_bytes: Option<u64>,
     pub total_bytes: Option<u64>,
     /// Chosen for the last download.
@@ -61,6 +62,28 @@ impl Saved {
             self.last = None;
         }
         self
+    }
+
+    fn replace_unavailable(&mut self, old: &str, id: &str) -> Result<(), String> {
+        let index = self
+            .roots
+            .iter()
+            .position(|r| r == old)
+            .ok_or("Unknown saved location")?;
+        if library_dir(Path::new(old)).is_dir() {
+            return Err("The original drive is connected. Refresh locations.".into());
+        }
+        if self.roots.contains(&id.to_owned()) && old != id {
+            return Err("This location is already self.".into());
+        }
+        self.roots[index] = id.to_owned();
+        for root in self.by_app.values_mut().filter(|r| r.as_str() == old) {
+            *root = id.to_owned();
+        }
+        if self.last.as_deref() == Some(old) {
+            self.last = Some(id.to_owned());
+        }
+        Ok(())
     }
 
     fn game_count(&self, root: &str) -> usize {
@@ -118,15 +141,19 @@ pub fn restore(repo: &GameRepository) {
     *STATE.lock() = Some(saved);
 }
 
-fn with_state<T>(repo: &GameRepository, change: impl FnOnce(&mut Saved) -> T) -> T {
+fn with_state<T>(
+    repo: &GameRepository,
+    change: impl FnOnce(&mut Saved) -> Result<T, String>,
+) -> Result<T, String> {
     let mut guard = STATE.lock();
     let saved = guard.get_or_insert_with(Saved::default);
-    let before = saved.clone();
-    let result = change(saved);
-    if *saved != before {
-        let _ = INSTALL_LOCATIONS.save(repo, saved);
+    let mut next = saved.clone();
+    let result = change(&mut next)?;
+    if next != *saved {
+        INSTALL_LOCATIONS.save(repo, &next)?;
+        *saved = next;
     }
-    result
+    Ok(result)
 }
 
 fn snapshot() -> Saved {
@@ -181,6 +208,7 @@ pub fn list() -> Vec<InstallLocation> {
         label: "This Mac".into(),
         path: None,
         available: true,
+        apfs: crate::modules::compression::adapters::afsc::volume_supported(&mac),
         free_bytes: free,
         total_bytes: total,
         is_default: saved.last.is_none(),
@@ -198,6 +226,7 @@ pub fn list() -> Vec<InstallLocation> {
             label: label_for(path),
             path: Some(root.clone()),
             available,
+            apfs: available && crate::modules::compression::adapters::afsc::volume_supported(path),
             free_bytes: free,
             total_bytes: total,
             is_default: saved.last.as_deref() == Some(root.as_str()),
@@ -371,7 +400,11 @@ pub fn prepare_root(path: &Path, orbit_data: &Path) -> Result<PathBuf, String> {
 /// Adds a picked or new folder, creates it if needed, and prepares its
 /// `Orbit Games/steamapps/common` and `libraryfolder.vdf`, which also proves
 /// the drive is writable.
-pub fn add(repo: &GameRepository, path: &Path) -> Result<InstallLocation, String> {
+pub fn add(
+    repo: &GameRepository,
+    path: &Path,
+    replace_id: Option<&str>,
+) -> Result<InstallLocation, String> {
     let cleaned = clean_input_path(path);
     let root = prepare_root(&cleaned, &crate::utils::paths::app_data_dir())?;
     let library = library_dir(&root);
@@ -380,6 +413,9 @@ pub fn add(repo: &GameRepository, path: &Path) -> Result<InstallLocation, String
     crate::modules::storage::adapters::steam::client_download::write_library_identity(&library)?;
     let id = root.to_string_lossy().into_owned();
     with_state(repo, |saved| {
+        if let Some(old) = replace_id {
+            return saved.replace_unavailable(old, &id);
+        }
         if saved.roots.contains(&id) {
             return Ok(());
         }
@@ -401,12 +437,13 @@ pub fn add(repo: &GameRepository, path: &Path) -> Result<InstallLocation, String
 /// Orbit games is kept so they remain playable.
 pub fn remove(repo: &GameRepository, id: &str) -> Result<(), String> {
     with_state(repo, |saved| {
-        if saved.game_count(id) > 0 {
+        if saved.game_count(id) > 0 && library_dir(Path::new(id)).is_dir() {
             return Err(
                 "Games are installed in this location. Uninstall them first, then remove it."
                     .into(),
             );
         }
+        saved.by_app.retain(|_, root| root != id);
         saved.roots.retain(|root| root != id);
         if saved.last.as_deref() == Some(id) {
             saved.last = None;
@@ -433,10 +470,11 @@ pub fn choose_for_download(
 }
 
 /// After an uninstall, the game no longer holds its location.
-pub fn forget_app(repo: &GameRepository, app_id: &str) {
+pub fn forget_app(repo: &GameRepository, app_id: &str) -> Result<(), String> {
     with_state(repo, |saved| {
         saved.by_app.remove(app_id);
-    });
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -448,6 +486,18 @@ mod tests {
             roots: roots.iter().map(|root| root.to_string()).collect(),
             ..Saved::default()
         }
+    }
+
+    #[test]
+    fn editing_preserves_game_assignments_and_default() {
+        let old = "/Volumes/Orbit-offline-test/old";
+        let new = "/Volumes/Orbit-reconnected-test/new";
+        let mut state = saved(&[old]);
+        state.choose("570", Some(old), |_| false).unwrap();
+        state.replace_unavailable(old, new).unwrap();
+        assert_eq!(state.roots, [new]);
+        assert_eq!(state.last.as_deref(), Some(new));
+        assert_eq!(state.by_app["570"], new);
     }
 
     #[test]

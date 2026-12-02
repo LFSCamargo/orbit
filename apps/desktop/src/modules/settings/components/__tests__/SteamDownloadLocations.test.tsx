@@ -99,3 +99,32 @@ it('browses for a folder and removes an unused location', async () => {
     expect(removeInstallLocation).toHaveBeenCalledWith('/Volumes/Fast Drive/Orbit'),
   )
 })
+
+it('allows editing or forgetting a disconnected location with games', async () => {
+  vi.mocked(listInstallLocations).mockResolvedValue([
+    mac,
+    { ...fastDrive, available: false, gameCount: 2 },
+  ])
+  renderLocations()
+  fireEvent.click(await screen.findByRole('button', { name: /edit download location/i }))
+  expect(screen.getByDisplayValue(fastDrive.id)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /remove download location/i }))
+  await waitFor(() => expect(removeInstallLocation).toHaveBeenCalledWith(fastDrive.id))
+})
+
+it('saves the replacement path against the original offline location', async () => {
+  vi.mocked(listInstallLocations).mockResolvedValue([
+    mac,
+    { ...fastDrive, available: false, gameCount: 2 },
+  ])
+  vi.mocked(addInstallLocation).mockResolvedValue(fastDrive)
+  renderLocations()
+  fireEvent.click(await screen.findByRole('button', { name: /edit download location/i }))
+  fireEvent.change(screen.getByLabelText('Replacement drive or folder'), {
+    target: { value: '/Volumes/Reconnected' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save path' }))
+  await waitFor(() =>
+    expect(addInstallLocation).toHaveBeenCalledWith('/Volumes/Reconnected', fastDrive.id),
+  )
+})

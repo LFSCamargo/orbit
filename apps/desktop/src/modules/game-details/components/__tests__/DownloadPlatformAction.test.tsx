@@ -86,7 +86,7 @@ it('offers downloading the Windows version when only macOS is installed', async 
   fireEvent.click(screen.getByRole('button', { name: /Download Windows version/ }))
   await screen.findByRole('radio', { name: /This Mac/ })
   fireEvent.click(screen.getByRole('button', { name: 'Install' }))
-  expect(enqueueSteamDownload).toHaveBeenCalledWith('620', 'this-mac', 'windows')
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('620', 'this-mac', 'windows', false)
 })
 
 it('offers downloading the macOS version when only Windows is installed on a dual-platform game', () => {
@@ -115,7 +115,7 @@ it('offers downloading the macOS version when only Windows is installed on a dua
   )
   fireEvent.click(screen.getByRole('button', { name: /Download macOS version/ }))
   fireEvent.click(screen.getByRole('button', { name: 'Install' }))
-  expect(enqueueSteamDownload).toHaveBeenCalledWith('620', undefined, 'macos')
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('620', undefined, 'macos', false)
 })
 
 it('renders nothing once both platforms are installed', () => {

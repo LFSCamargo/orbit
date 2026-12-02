@@ -7,13 +7,15 @@ pub trait GameInstaller: Send + Sync {
     /// Queues the title's download and returns at once. `location` names an
     /// install location; without one the title's current one is kept.
     /// `platform` selects the target build (`macos` or `windows`); without one
-    /// the provider chooses its default.
+    /// the provider chooses its default. `compress` opts into compressing the
+    /// installed game folder after download completes.
     fn download(
         &self,
         app: &AppHandle,
         title_id: &str,
         location: Option<&str>,
         platform: Option<GamePlatform>,
+        compress: bool,
     ) -> Result<(), String>;
 
     /// Brings an installed title up to date, re-fetching missing or changed files.

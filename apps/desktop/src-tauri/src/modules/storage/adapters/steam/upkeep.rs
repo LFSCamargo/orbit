@@ -1,9 +1,12 @@
 //! What the download queue does around a Steam download besides downloading:
-//! with game compression on, the game's files are decompressed before Steam
-//! updates them and compressed again afterwards; after a repair, the game's
-//! install scripts run again. Failures are logged and never fail the download.
+//! if a game folder is already compressed it is decompressed before Steam
+//! patches it; after download finishes, a repair reruns install scripts, and an
+//! opted-in download (`item.compress`) or previously compressed folder is
+//! compressed cleanly in Stage 4 ("Compressing"). Failures are logged and never
+//! fail the finished download.
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -11,6 +14,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::modules::clients::adapters::steam::windows as steam_windows;
+use crate::modules::compression::adapters::afsc;
 use crate::modules::compression::use_cases::job;
 use crate::modules::compression::use_cases::targets;
 use crate::modules::compression::use_cases::tree::Direction;
@@ -19,49 +23,96 @@ use crate::modules::storage::adapters::steam::install_script as steam_install_sc
 use crate::modules::storage::use_cases::queue::QueuedDownload;
 use crate::AppState;
 
-const EMIT_EVERY: Duration = Duration::from_millis(500);
+const EMIT_EVERY: Duration = Duration::from_millis(250);
 
 fn key(item: &QueuedDownload) -> String {
     format!("steam:{}", item.app_id)
 }
 
-/// Compression on and the title installed: its folders, else none.
-fn compressed_roots(app: &AppHandle, item: &QueuedDownload) -> Vec<PathBuf> {
-    let state = app.state::<AppState>();
-    if !job::enabled(&state.repo) {
-        return Vec::new();
+/// Selects installed folders needing compression after a download:
+/// all matching roots when the user opted in (`compress_requested`), otherwise
+/// only folders previously tracked as compressed.
+pub(crate) fn select_compressed_roots(
+    compress_requested: bool,
+    tracked: &BTreeSet<String>,
+    roots: Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    if compress_requested {
+        return roots;
     }
-    crate::modules::library::use_cases::listing::entries(&state)
-        .map(|entries| targets::for_app(&entries, &item.app_id))
-        .unwrap_or_default()
+    roots
+        .into_iter()
+        .filter(|root| tracked.contains(&root.to_string_lossy().into_owned()))
+        .collect()
 }
 
-fn run(
+fn target_roots(app: &AppHandle, item: &QueuedDownload, include_new: bool) -> Vec<PathBuf> {
+    let state = app.state::<AppState>();
+    let Ok(entries) = crate::modules::library::use_cases::listing::entries(&state) else {
+        return Vec::new();
+    };
+    let roots = targets::for_app(&entries, &item.app_id);
+    let tracked = job::tracked_roots(&state.repo);
+    select_compressed_roots(include_new, &tracked, roots)
+        .into_iter()
+        .filter(|root| afsc::volume_supported(root))
+        .collect()
+}
+
+fn run_compression_step(
     app: &AppHandle,
     item: &QueuedDownload,
     roots: &[PathBuf],
     direction: Direction,
+    phase: Option<&str>,
     message: Option<&str>,
+    cancel: &AtomicBool,
 ) {
     let shown = Mutex::new(None::<Instant>);
-    let cancel = AtomicBool::new(false);
-    job::apply_to(roots, direction, &cancel, &|done, total| {
-        let Some(message) = message else { return };
+    if let (Some(phase), Some(message)) = (phase, message) {
+        let _ = app.emit(
+            "steam-download-progress",
+            json!({
+                "key": key(item),
+                "label": item.title,
+                "done": false,
+                "compress": item.compress || phase == "Compressing",
+                "progress": {
+                    "phase": phase,
+                    "component": item.title,
+                    "message": message,
+                    "downloadedBytes": 0,
+                    "totalBytes": 0,
+                }
+            }),
+        );
+    }
+    job::apply_to(roots, direction, cancel, &|done, total| {
+        let (Some(phase), Some(message)) = (phase, message) else {
+            return;
+        };
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
         let mut at = shown.lock();
         if at.is_some_and(|at| at.elapsed() < EMIT_EVERY) && done != total {
             return;
         }
         *at = Some(Instant::now());
-        crate::modules::storage::adapters::steam::download::emit_game_progress(
-            app,
-            &key(item),
-            &item.title,
+        let _ = app.emit(
+            "steam-download-progress",
             json!({
-                "phase": "Installing",
-                "component": item.title,
-                "message": message,
-                "downloadedBytes": done,
-                "totalBytes": total,
+                "key": key(item),
+                "label": item.title,
+                "done": false,
+                "compress": item.compress || phase == "Compressing",
+                "progress": {
+                    "phase": phase,
+                    "component": item.title,
+                    "message": message,
+                    "downloadedBytes": done,
+                    "totalBytes": total,
+                }
             }),
         );
     });
@@ -70,36 +121,68 @@ fn run(
 /// Before Steam writes: decompress an installed, compressed game so the
 /// update patches plain files.
 pub fn before_download(app: &AppHandle, item: &QueuedDownload) {
-    let roots = compressed_roots(app, item);
+    let roots = target_roots(app, item, false);
     if !roots.is_empty() {
-        run(
+        let cancel = AtomicBool::new(false);
+        run_compression_step(
             app,
             item,
             &roots,
             Direction::Decompress,
+            Some("Installing"),
             Some("Preparing game files"),
+            &cancel,
         );
     }
 }
 
-/// After Steam stops. A finished repair reruns the install scripts; a
-/// finished download is compressed with progress and a final "Installed";
-/// a stopped one is compressed quietly.
-pub fn after_download(app: &AppHandle, item: &QueuedDownload, completed: bool, native: bool) {
+/// After Steam stops. A finished repair reruns install scripts; a finished
+/// download with opt-in compression (or a previously compressed folder) runs
+/// Stage 4 (`Compressing`); a stopped download re-compresses only already-tracked
+/// folders quietly. Returns `true` if cancelled during post-download compression.
+pub fn after_download(
+    app: &AppHandle,
+    item: &QueuedDownload,
+    completed: bool,
+    native: bool,
+    cancel: &AtomicBool,
+) -> bool {
     if completed && item.repair && !native {
         rerun_install_scripts(app, item);
     }
-    let roots = compressed_roots(app, item);
+    let roots = target_roots(app, item, completed && item.compress);
     if !roots.is_empty() {
-        let message = completed.then_some("Compressing game files");
-        run(app, item, &roots, Direction::Compress, message);
+        let (phase, message) = if completed {
+            (Some("Compressing"), Some("Compressing game files"))
+        } else {
+            (None, None)
+        };
+        run_compression_step(
+            app,
+            item,
+            &roots,
+            Direction::Compress,
+            phase,
+            message,
+            cancel,
+        );
+        if cancel.load(Ordering::Relaxed) {
+            return true;
+        }
+        let state = app.state::<AppState>();
+        for root in &roots {
+            if let Err(err) = job::record_root(&state.repo, root, true) {
+                eprintln!(
+                    "[orbit] could not record compressed root {}: {err}",
+                    root.display()
+                );
+            }
+        }
     }
-    if completed && (item.repair || !roots.is_empty()) {
-        ready(app, item);
-    }
+    false
 }
 
-fn ready(app: &AppHandle, item: &QueuedDownload) {
+pub fn emit_ready(app: &AppHandle, item: &QueuedDownload) {
     let message = if item.repair { "Repaired" } else { "Installed" };
     let _ = app.emit(
         "steam-download-progress",
@@ -107,6 +190,7 @@ fn ready(app: &AppHandle, item: &QueuedDownload) {
             "key": key(item),
             "label": item.title,
             "done": true,
+            "compress": item.compress,
             "progress": { "phase": "Ready", "component": item.title, "message": message }
         }),
     );
@@ -141,4 +225,26 @@ fn rerun_install_scripts(app: &AppHandle, item: &QueuedDownload) {
         );
     };
     steam_install_script::run_pending(&wine, &prefix, &dir, &AtomicBool::new(false), &mut progress);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upkeep_compresses_opted_in_downloads_or_previously_tracked_roots_only() {
+        let a = PathBuf::from("/Volumes/HDD/SteamLibrary/steamapps/common/GameA");
+        let b = PathBuf::from("/Volumes/HDD/SteamLibrary/steamapps/common/GameB");
+        let mut tracked = BTreeSet::new();
+        tracked.insert(a.to_string_lossy().into_owned());
+
+        assert_eq!(
+            select_compressed_roots(false, &tracked, vec![a.clone(), b.clone()]),
+            vec![a.clone()]
+        );
+        assert_eq!(
+            select_compressed_roots(true, &BTreeSet::new(), vec![a.clone(), b.clone()]),
+            vec![a, b]
+        );
+    }
 }

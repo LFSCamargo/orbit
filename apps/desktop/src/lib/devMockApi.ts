@@ -3,6 +3,8 @@ import type { LibraryQuery, LibraryEntryPatch } from '@/types/library'
 import type { InstallLocation } from '@/types/downloads'
 import type { SteamOwnedGame } from '@/types/steam'
 import type { SteamWindowsPreferences } from '@/types/steam'
+import type { CompatibilitySettings } from '@/types/runtime'
+import { windowsDisplayPreset } from './windowsDisplayPresets'
 import { localThemeArtwork } from './bundledArtwork'
 import { isXcloudCommand, mockXcloud, mockXcloudLibraryEntries } from './devMockXcloud'
 import type { Game, GameSession } from '@/types/game'
@@ -45,6 +47,7 @@ let steamPreferences: SteamWindowsPreferences = {
 let mockInstallLocations: InstallLocation[] = [
   {
     id: 'this-mac',
+    apfs: true,
     label: 'This Mac',
     path: null,
     available: true,
@@ -61,6 +64,7 @@ function mockStorageOverview() {
       id: 'game:730',
       name: 'Counter-Strike 2',
       kind: 'game',
+      apfs: true,
       sizeBytes: 34_600_000_000,
       installedAt: '2026-11-10T12:00:00.000Z',
       path: '/Orbit/runtimes/containers/games/steam-730/install',
@@ -128,6 +132,7 @@ function mockStorageOverview() {
   const drives = [
     {
       id: 'this-mac',
+      apfs: true,
       name: 'This Mac',
       mountPath: '/',
       isDataVolume: true,
@@ -540,7 +545,7 @@ export async function mockInvoke<T>(
     case 'register_component_path':
       throw new Error('Component registration requires the Orbit desktop app.')
     case 'compatibility_settings': {
-      const current = (settings.get('windows-compatibility-settings-v1') ?? {
+      return (settings.get('windows-compatibility-settings-v1') ?? {
         graphics: 'auto',
         synchronization: 'msync',
         retinaMode: false,
@@ -555,21 +560,16 @@ export async function mockInvoke<T>(
         resolution: 'custom',
         resolutionWidth: 1920,
         resolutionHeight: 1080,
-      }) as Record<string, unknown>
-      return {
-        ...current,
-        resolution: 'custom',
-        resolutionWidth: 1920,
-        resolutionHeight: 1080,
-        retinaMode: false,
-      } as T
+      }) as T
     }
     case 'update_compatibility_settings': {
-      const next = {
-        ...(args?.settings as Record<string, unknown>),
+      const incoming = args?.settings as CompatibilitySettings
+      const { resolutionWidth, resolutionHeight } = windowsDisplayPreset(incoming)
+      const next: CompatibilitySettings = {
+        ...incoming,
         resolution: 'custom',
-        resolutionWidth: 1920,
-        resolutionHeight: 1080,
+        resolutionWidth,
+        resolutionHeight,
         retinaMode: false,
       }
       settings.set('windows-compatibility-settings-v1', next)
@@ -900,7 +900,14 @@ export async function mockInvoke<T>(
         isDefault: false,
         gameCount: 0,
       }
-      mockInstallLocations = [...mockInstallLocations, added]
+      const old = mockInstallLocations.find((item) => item.id === args?.replaceId)
+      if (old) {
+        added.isDefault = old.isDefault
+        added.gameCount = old.gameCount
+      }
+      mockInstallLocations = old
+        ? mockInstallLocations.map((item) => (item === old ? added : item))
+        : [...mockInstallLocations, added]
       return added as T
     }
     case 'remove_install_location': {
@@ -915,9 +922,23 @@ export async function mockInvoke<T>(
     case 'repair_steam_game':
       return 'queued' as T
     case 'get_game_compression':
-    case 'set_game_compression':
       return {
-        enabled: args?.enabled === true,
+        enabled: false,
+        running: false,
+        compressing: false,
+        gamesDone: 0,
+        gamesTotal: 0,
+        currentTitle: null,
+        bytesDone: 0,
+        bytesTotal: 0,
+        savedBytes: 0,
+        skippedGames: 0,
+        error: null,
+        compressedRoots: [],
+      } as T
+    case 'set_game_folder_compression':
+      return {
+        enabled: false,
         running: false,
         compressing: args?.enabled === true,
         gamesDone: 0,
@@ -928,7 +949,28 @@ export async function mockInvoke<T>(
         savedBytes: 0,
         skippedGames: 0,
         error: null,
+        compressedRoots: [],
       } as T
+    case 'get_compression_target': {
+      const targetPath = String(args?.path ?? '')
+      if (!targetPath.toLowerCase().includes('/steamapps/common/')) return null as T
+      if (
+        targetPath.startsWith('/Volumes/') &&
+        !mockInstallLocations.some(
+          (location) =>
+            location.apfs && location.path && targetPath.startsWith(location.path + '/'),
+        )
+      )
+        return null as T
+      return {
+        root: targetPath.replace(/\/[^/]+\.(?:exe|app).*$/i, ''),
+        compressed: false,
+        codec: 'apfs',
+        filesystemIndependent: false,
+        ready: true,
+        setupHint: null,
+      } as T
+    }
     case 'get_storage_overview':
       return mockStorageOverview() as T
     case 'get_install_sizes': {

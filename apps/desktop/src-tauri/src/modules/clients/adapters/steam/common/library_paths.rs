@@ -1,6 +1,6 @@
 //! Additional user-selected existing Steam libraries. All scans are bounded.
 use crate::modules::clients::adapters::steam::common::manifest::{
-    install_from_manifest, SteamInstall, SteamInstallIndex,
+    install_from_manifest, install_with_executable, SteamInstall, SteamInstallIndex,
 };
 use std::path::{Component, Path, PathBuf};
 
@@ -85,6 +85,19 @@ pub fn discover(paths: &[String]) -> Vec<SteamInstall> {
     result
 }
 
+/// A launch needs one app, so inspect only its manifest on each bounded library
+/// path and scan only that game's directory for its executable.
+pub(crate) fn find_install(paths: &[String], app_id: &str) -> Option<(SteamInstall, PathBuf)> {
+    if !crate::modules::clients::adapters::steam::common::install::valid_app_id(app_id) {
+        return None;
+    }
+    let fallback = format!("Steam {app_id}");
+    paths.iter().take(16).find_map(|path| {
+        let common = normalize(Path::new(path)).ok()?;
+        install_with_executable(common.parent()?, app_id, &fallback)
+    })
+}
+
 pub fn index(paths: &[String]) -> SteamInstallIndex {
     let mut index = SteamInstallIndex::default();
     for install in discover(paths) {
@@ -148,6 +161,11 @@ mod tests {
             std::fs::write(&outside, r#""installdir" "Demo""#).unwrap();
             std::os::unix::fs::symlink(outside, apps.join("appmanifest_999.acf")).unwrap();
         }
+        let (target, executable) = find_install(&paths, "570").unwrap();
+        assert_eq!(target.title, "Demo");
+        assert!(executable.ends_with("common/Demo/Game.exe"));
+        assert!(find_install(&paths, "730").is_none());
+        assert!(find_install(&paths, "../570").is_none());
         let found = index(&paths);
         assert_eq!(found.by_id.len(), 1);
         assert_eq!(found.by_id["570"].title, "Demo");

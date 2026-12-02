@@ -26,6 +26,7 @@ export function SteamDownloadLocations() {
     queryFn: listInstallLocations,
   })
   const [path, setPath] = useState('')
+  const [editing, setEditing] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [addedNotice, setAddedNotice] = useState('')
@@ -39,7 +40,10 @@ export function SteamDownloadLocations() {
     setError('')
     setAddedNotice('')
     try {
-      const added = await addInstallLocation(trimmed)
+      const added = editing
+        ? await addInstallLocation(trimmed, editing)
+        : await addInstallLocation(trimmed)
+      setEditing(null)
       setPath('')
       setAddedNotice(
         `Prepared ${added.label} (${added.path ?? trimmed}). Downloads can now be saved there.`,
@@ -72,6 +76,10 @@ export function SteamDownloadLocations() {
     setBusy(true)
     try {
       await removeInstallLocation(location.id)
+      if (editing === location.id) {
+        setEditing(null)
+        setPath('')
+      }
       await refresh()
     } catch (caught) {
       setError(errorText(caught))
@@ -130,15 +138,31 @@ export function SteamDownloadLocations() {
                     {location.path ? ` · ${location.path}` : ''}
                   </span>
                 </span>
-                {location.path && location.gameCount === 0 && (
+                {location.path && !location.available && (
+                  <Focusable
+                    group="settings-steam"
+                    order={1 + 2 * order}
+                    focusId={`edit-location-${order}`}
+                    className="min-h-12 px-3"
+                    disabled={busy}
+                    aria-label={`Edit download location ${location.label}`}
+                    onClick={() => {
+                      setEditing(location.id)
+                      setPath(location.id)
+                    }}
+                  >
+                    Edit
+                  </Focusable>
+                )}
+                {location.path && (!location.available || location.gameCount === 0) && (
                   <Focusable
                     focusId={`settings-steam-download-remove-${order}`}
                     group="settings-steam"
-                    order={1 + order}
+                    order={2 + 2 * order}
                     noScale
                     disabled={busy}
                     aria-label={`Remove download location ${location.label}`}
-                    className="grid size-8 shrink-0 place-items-center rounded-full text-orbit-muted transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+                    className="grid size-12 shrink-0 place-items-center rounded-full text-orbit-muted transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
                     onClick={() => void remove(location)}
                   >
                     <X size={16} aria-hidden />
@@ -155,12 +179,12 @@ export function SteamDownloadLocations() {
           className="text-[12px] font-semibold text-orbit-muted"
           htmlFor="steam-download-location"
         >
-          New download drive or folder
+          {editing ? 'Replacement drive or folder' : 'New download drive or folder'}
         </label>
         <div className="flex flex-wrap gap-2">
           <input
             id="steam-download-location"
-            className="orbit-input min-h-[40px] min-w-[220px] flex-1 rounded-full border border-white/10 bg-black/25 px-4 py-2 text-[14px] text-orbit-foreground placeholder:text-white/30"
+            className="orbit-input min-h-12 min-w-[220px] flex-1 rounded-full border border-white/10 bg-black/25 px-4 py-2 text-[14px] text-orbit-foreground placeholder:text-white/30"
             value={path}
             disabled={busy}
             onChange={(event) => setPath(event.target.value)}
@@ -173,7 +197,7 @@ export function SteamDownloadLocations() {
           <Focusable
             focusId="settings-steam-download-browse"
             group="settings-steam"
-            order={2 + list.length}
+            order={2 + 2 * list.length}
             noScale
             disabled={busy}
             className={QUIET_BUTTON}
@@ -185,15 +209,29 @@ export function SteamDownloadLocations() {
           <Focusable
             focusId="settings-steam-download-add"
             group="settings-steam"
-            order={3 + list.length}
+            order={3 + 2 * list.length}
             noScale
             disabled={busy || !path.trim()}
             className={PRIMARY_BUTTON}
             onClick={() => void add(path)}
           >
             <Plus size={14} aria-hidden />
-            Add download folder
+            {editing ? 'Save path' : 'Add download folder'}
           </Focusable>
+          {editing && (
+            <Focusable
+              group="settings-steam"
+              order={4 + 2 * list.length}
+              focusId="cancel-location-edit"
+              disabled={busy}
+              onClick={() => {
+                setEditing(null)
+                setPath('')
+              }}
+            >
+              Cancel
+            </Focusable>
+          )}
         </div>
       </div>
 

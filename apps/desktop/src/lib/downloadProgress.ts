@@ -8,12 +8,14 @@ import type { SteamDownloadPlatform } from '@/types/downloads'
 import type { SetupProgress } from '@/types/runtime'
 
 export type DownloadTask = {
-  /** Stable identity for one transfer, e.g. `component:dxvk:v2.3` or `steam:1091500`. */
+  /** Stable identity for one transfer, e.g. `component:dxvk:v2.3`, `steam:1091500`, or `compress:/path`. */
   key: string
   /** Human label shown next to the bar. */
   label: string
   progress: SetupProgress | null
   startedAt: string
+  /** Opt-in: this Steam download also runs Stage 4 (Compressing). */
+  compress?: boolean
   /** Smoothed bytes per second while downloading; null when not measurable. */
   rate?: number | null
   /** Last byte sample the rate was measured from. */
@@ -33,9 +35,16 @@ type DownloadStore = {
   failures: Record<string, string>
   /** Last requested Steam build platform per task key so Retry keeps the user's pick. */
   platforms: Record<string, SteamDownloadPlatform>
-  start: (task: { key: string; label: string; platform?: SteamDownloadPlatform }) => void
-  update: (key: string, progress: SetupProgress) => void
-  finish: (key: string) => void
+  /** Last requested post-download compression flag per task key so Retry keeps the user's pick. */
+  compressOptions: Record<string, boolean>
+  start: (task: {
+    key: string
+    label: string
+    platform?: SteamDownloadPlatform
+    compress?: boolean
+  }) => void
+  update: (key: string, progress: SetupProgress, options?: { compress?: boolean }) => void
+  finish: (key: string, message?: string) => void
   fail: (key: string, error: string) => void
   clear: (key: string) => void
   /** Drops every finished transfer; running ones and failures stay. */
@@ -46,7 +55,8 @@ export const useDownloadStore = create<DownloadStore>((set) => ({
   tasks: {},
   failures: {},
   platforms: {},
-  start: ({ key, label, platform }) =>
+  compressOptions: {},
+  start: ({ key, label, platform, compress }) =>
     set((state) => ({
       tasks: {
         ...state.tasks,
@@ -55,33 +65,55 @@ export const useDownloadStore = create<DownloadStore>((set) => ({
           label,
           progress: null,
           startedAt: new Date().toISOString(),
+          compress,
           rate: null,
         },
       },
       failures: omit(state.failures, key),
       platforms: platform ? { ...state.platforms, [key]: platform } : state.platforms,
+      compressOptions:
+        compress !== undefined
+          ? { ...state.compressOptions, [key]: compress }
+          : state.compressOptions,
     })),
-  update: (key, progress) =>
+  update: (key, progress, options) =>
     set((state) => {
       const task = state.tasks[key]
       if (!task) return state
-      return {
-        tasks: {
-          ...state.tasks,
-          [key]: { ...task, progress, ...track(task, measure(task, progress)) },
-        },
-      }
-    }),
-  finish: (key) =>
-    set((state) => {
-      const task = state.tasks[key]
-      if (!task) return state
+      const compress =
+        options?.compress !== undefined
+          ? options.compress
+          : progress.phase === 'Compressing'
+            ? true
+            : task.compress
       return {
         tasks: {
           ...state.tasks,
           [key]: {
             ...task,
-            progress: { phase: 'Ready', component: task.label, message: 'Ready' },
+            compress,
+            progress,
+            ...track(task, measure(task, progress)),
+          },
+        },
+      }
+    }),
+  finish: (key, message) =>
+    set((state) => {
+      const task = state.tasks[key]
+      if (!task) return state
+      const existing =
+        task.progress?.phase === 'Ready' ? task.progress.message : undefined
+      return {
+        tasks: {
+          ...state.tasks,
+          [key]: {
+            ...task,
+            progress: {
+              phase: 'Ready',
+              component: task.label,
+              message: message ?? existing ?? 'Ready',
+            },
           },
         },
       }
@@ -96,6 +128,7 @@ export const useDownloadStore = create<DownloadStore>((set) => ({
       tasks: omit(state.tasks, key),
       failures: omit(state.failures, key),
       platforms: omit(state.platforms, key),
+      compressOptions: omit(state.compressOptions, key),
     })),
   clearCompleted: () =>
     set((state) => ({
@@ -227,6 +260,12 @@ export function downloadStatus(task: DownloadTask): string {
       if (step) return percent === null ? `${step}…` : `${step} · ${percent}%`
       return `Finishing setup for ${label}…`
     }
+    case 'Compressing': {
+      const verb = progress.message?.startsWith('Decompressing')
+        ? 'Decompressing'
+        : 'Compressing'
+      return percent === null ? `${verb} ${label}…` : `${verb} ${label} · ${percent}%`
+    }
     case 'Ready':
       return `${label} · ${progress.message}`
   }
@@ -297,43 +336,64 @@ export function formatDuration(seconds: number): string {
   return `${minutes}:${secs}`
 }
 
-const STEAM_STEPS = [
+const STEAM_STEPS_BASE = [
+  'Reserving Space / Signing into Steam',
+  'Downloading',
+  'Installing',
+] as const
+
+const STEAM_STEPS_COMPRESSED = [...STEAM_STEPS_BASE, 'Compressing'] as const
+
+const PRE_DOWNLOAD_MESSAGES = new Set([
   'Preparing',
+  'Preparing the game container',
   'Signing in to Steam',
   'Starting download',
   'Allocating disk space',
-  'Downloading',
-  'Verifying',
-  'Installing files',
-] as const
+  'Preparing game files',
+  'Starting Steam',
+  'Confirm the install in Steam',
+])
 
 export type DownloadStep = { index: number; count: number; label: string }
 
 /**
- * Where a Steam game download is: 1-based step of seven, from preparing the
- * container to installing files. Null for transfers without Steam steps.
+ * Where a Steam game download is: 1-based step of 3 (or 4 when opted into
+ * compression):
+ * 1. Reserving Space / Signing into Steam
+ * 2. Downloading
+ * 3. Installing
+ * 4. Compressing
+ * Null for component transfers and standalone compression jobs.
  */
 export function downloadStep(task: DownloadTask): DownloadStep | null {
   if (!/^steam:\d+$/.test(task.key)) return null
+  const progress = task.progress
+  const hasCompressionStep =
+    task.compress === true ||
+    progress?.phase === 'Compressing' ||
+    (progress?.phase === 'Installing' && progress.message === 'Compressing game files')
+  const steps = hasCompressionStep ? STEAM_STEPS_COMPRESSED : STEAM_STEPS_BASE
   const step = (index: number, label?: string) => ({
     index,
-    count: STEAM_STEPS.length,
-    label: label ?? STEAM_STEPS[index - 1],
+    count: steps.length,
+    label: label ?? steps[index - 1],
   })
-  const progress = task.progress
   if (!progress) return step(1)
   switch (progress.phase) {
     case 'Downloading':
-      return step(5)
+      return step(2)
     case 'Verifying':
-      return step(6)
     case 'Extracting':
-      return step(7)
+      return step(3)
+    case 'Compressing':
+      return step(4)
     case 'Ready':
-      return step(7, 'Installed')
+      return step(steps.length, 'Installed')
     case 'Installing': {
-      const index = STEAM_STEPS.findIndex((label) => label === progress.message)
-      return index > 0 ? step(index + 1) : step(1)
+      if (progress.message === 'Compressing game files') return step(4)
+      if (!progress.message || PRE_DOWNLOAD_MESSAGES.has(progress.message)) return step(1)
+      return step(3)
     }
   }
 }

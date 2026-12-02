@@ -27,6 +27,7 @@ import {
 
 const mac: InstallLocation = {
   id: 'this-mac',
+  apfs: true,
   label: 'This Mac',
   path: null,
   available: true,
@@ -37,6 +38,7 @@ const mac: InstallLocation = {
 }
 const drive: InstallLocation = {
   id: '/Volumes/T7/Games',
+  apfs: true,
   label: 'T7 · Games',
   path: '/Volumes/T7/Games',
   available: true,
@@ -80,10 +82,29 @@ it('installs the game into the chosen location and tracks it at once', async () 
   await waitFor(() => expect(external).toHaveAttribute('aria-checked', 'true'))
   fireEvent.click(screen.getByRole('radio', { name: /This Mac/ }))
   fireEvent.click(screen.getByRole('button', { name: 'Install' }))
-  expect(enqueueSteamDownload).toHaveBeenCalledWith('570', 'this-mac', 'windows')
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('570', 'this-mac', 'windows', false)
   expect(onClose).toHaveBeenCalled()
   expect(useDownloadStore.getState().tasks['steam:570']?.label).toBe('Dota 2')
+  expect(useDownloadStore.getState().tasks['steam:570']?.compress).toBe(false)
   expect(useDownloadStore.getState().platforms['steam:570']).toBe('windows')
+})
+
+it('lets the user opt in to compressing the game after download', async () => {
+  const onClose = renderDialog()
+  await screen.findByRole('radio', { name: /T7 · Games/ })
+  const checkbox = screen.getByRole('checkbox', { name: /Compress game after download/i })
+  expect(checkbox).not.toBeChecked()
+  fireEvent.click(checkbox)
+  expect(checkbox).toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+  expect(enqueueSteamDownload).toHaveBeenCalledWith(
+    '570',
+    '/Volumes/T7/Games',
+    'windows',
+    true,
+  )
+  expect(useDownloadStore.getState().tasks['steam:570']?.compress).toBe(true)
+  expect(onClose).toHaveBeenCalled()
 })
 
 it('adds a picked folder and keeps it selected after the list refreshes', async () => {
@@ -174,7 +195,7 @@ it('queues a macOS build by default for dual-platform titles and allows switchin
   expect(listInstallLocations).not.toHaveBeenCalled()
 
   fireEvent.click(screen.getByRole('button', { name: 'Install' }))
-  expect(enqueueSteamDownload).toHaveBeenCalledWith('1091500', undefined, 'macos')
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('1091500', undefined, 'macos', false)
   expect(onClose).toHaveBeenCalled()
 })
 
@@ -194,7 +215,12 @@ it('lets the user pick Windows on a title that also ships a macOS build', async 
   const external = await screen.findByRole('radio', { name: /T7 · Games/ })
   await waitFor(() => expect(external).toHaveAttribute('aria-checked', 'true'))
   fireEvent.click(screen.getByRole('button', { name: 'Install' }))
-  expect(enqueueSteamDownload).toHaveBeenCalledWith('620', '/Volumes/T7/Games', 'windows')
+  expect(enqueueSteamDownload).toHaveBeenCalledWith(
+    '620',
+    '/Volumes/T7/Games',
+    'windows',
+    false,
+  )
   expect(onClose).toHaveBeenCalled()
 })
 
@@ -222,7 +248,12 @@ it('preselects the missing platform when one build is already installed', async 
   )
   await screen.findByRole('radio', { name: /T7 · Games/ })
   fireEvent.click(screen.getByRole('button', { name: 'Install' }))
-  expect(enqueueSteamDownload).toHaveBeenCalledWith('620', '/Volumes/T7/Games', 'windows')
+  expect(enqueueSteamDownload).toHaveBeenCalledWith(
+    '620',
+    '/Volumes/T7/Games',
+    'windows',
+    false,
+  )
 })
 
 it('falls back to Windows when Steam for Mac is not installed', async () => {
@@ -266,4 +297,17 @@ it('prompts to sign in to Steam when Windows is selected without a session', () 
   fireEvent.click(screen.getByRole('radio', { name: /Windows/ }))
   expect(screen.getByRole('button', { name: 'Sign in to Steam' })).toBeEnabled()
   expect(listInstallLocations).not.toHaveBeenCalled()
+})
+
+it('drops the compression request when switching to a non-APFS drive', async () => {
+  vi.mocked(listInstallLocations).mockResolvedValue([
+    { ...mac, isDefault: true },
+    { ...drive, isDefault: false, apfs: false },
+  ])
+  renderDialog()
+  fireEvent.click(await screen.findByRole('checkbox', { name: /compress game/i }))
+  fireEvent.click(screen.getByRole('radio', { name: /T7 · Games/ }))
+  expect(screen.queryByRole('checkbox', { name: /compress game/i })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+  expect(enqueueSteamDownload).toHaveBeenCalledWith('570', drive.id, 'windows', false)
 })
