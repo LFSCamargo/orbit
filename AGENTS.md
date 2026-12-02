@@ -1,6 +1,6 @@
 # Agent instructions
 
-Cursor, Claude Code, and OpenCode follow this file. Cursor also loads `.cursor/rules/`. Claude Code also loads `CLAUDE.md`. Project skills (`cleanup`, `dev-storage-cleanup`, `fix-ci`, `folder-pattern-manager`, `security-checker`, `write-pr-description`) are identical copies under `.cursor/skills/`, `.claude/skills/`, and `.opencode/skills/`. Edit `.cursor/skills/`, then run `bun run sync:skills`. MCP servers live in `.cursor/mcp.json`, `.mcp.json` (Claude Code), and `opencode.json` (OpenCode); keep them in step.
+Cursor, Claude Code, and OpenCode follow this file. Cursor also loads `.cursor/rules/`. Claude Code also loads `CLAUDE.md`. Project skills (`cleanup`, `dev-storage-cleanup`, `fix-ci`, `folder-pattern-manager`, `security-checker`, `write-pr-description`) are identical copies under `.cursor/skills/`, `.claude/skills/`, and `.opencode/skills/`. Edit `.cursor/skills/`, then run `bun run sync:skills`. For local macOS installs, use `install-orbit-prod` or `install-orbit-dev`. Keep their Codex copies under `.agents/skills/` in sync as well. MCP servers live in `.cursor/mcp.json`, `.mcp.json` (Claude Code), and `opencode.json` (OpenCode); keep them in step.
 
 Do not finish work that skipped a required check. Do not commit or push unless the user asked.
 
