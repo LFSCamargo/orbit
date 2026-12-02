@@ -76,9 +76,16 @@ shared GPTK component is never renamed or modified.
 Everything on a container's wineserver shares one sync mode
 (`WINEMSYNC=1` exactly when the Wine has MSync); a mismatch makes the game exit 1.
 The Steam login is DPAPI-wrapped with the container's own Wine on each Play,
-because a blob from another Wine build does not unwrap. A Wine change keeps the
-prefix (saves included) and detaches system DLL links that leave it, since
-Wine's prefix update writes through them. GPTK packages remain user-imported.
+because a blob from another Wine build does not unwrap. A Wine change or
+`wine.inf` rebuild keeps the prefix (saves included), detaches all system DLL
+links that leave the container across the shared Windows directories (including
+`bases/` links), removes any stale `.update-timestamp`, stops the prefix, and
+runs `wineboot -u` before re-linking against the updated base prefix — so
+`system.reg` picks up newly registered components such as `winegstreamer.dll`
+without mutating shared base prefixes. Container and silent Steam launches also
+export `GST_PLUGIN_SYSTEM_PATH_1_0` and `GST_PLUGIN_SCANNER_1_0` when the Wine
+distribution bundles `lib/GStreamer.framework`. GPTK packages remain
+user-imported.
 
 ### Distribution
 

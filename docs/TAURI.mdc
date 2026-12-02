@@ -103,7 +103,7 @@ src-tauri/src/
                            #   use_cases: graphics, emulators, components/; helpers: dll_links
     storage/               # Networking & storage — GameInstaller; adapters steam/ (download, repair, uninstall, upkeep, …)
                            #   use_cases: queue, locations, roots, disk, network
-    compression/           # Codec, CodecWorker; adapters afsc (APFS); use_cases job, tree, targets
+    compression/           # Codec, CodecWorker; adapters afsc (APFS), common; use_cases job, tree, targets
     settings/              # SettingsStore + Setting<T>; adapters sqlite, memory (tests)
                            #   use_cases: general, appearance (app icon), library, steam, xbox (market, cloud stream settings), compatibility, compression, storage
     launching/             # WineHost, SessionHooks, LaunchReporter; adapters steam/, xbox (+ hooks registry)
@@ -220,7 +220,7 @@ registry; adding a provider or source means one declaration, one adapter folder 
 | `compatibility` | `Emulator` (`opens`, `app_path`, `process_name`) | Astris | `launcher`, screen placement (`use_cases::emulators`) |
 | `compatibility` | `RuntimeProcess` | Wine (`WineProcess`) | `SessionManager` |
 | `storage` | `GameInstaller` (`download`, `update`, `uninstall`) | Steam | `enqueue_steam_download`, `repair_steam_game`, `uninstall_steam_game` |
-| `compression` | `Codec` (`supported`, `is_scratch`, `worker` → `CodecWorker`: `compress` / `decompress`) | APFS (`afsc`) | compression job, download queue upkeep |
+| `compression` | `Codec` (`supported`, `is_scratch`, `worker` → `CodecWorker`: `compress_with` / `decompress_with`) | APFS (`afsc`) | per-game compression queue (`queue.rs`), download opt-in upkeep |
 | `settings` | `SettingsStore` + typed `Setting<T>` keys per section | SQLite (`GameRepository`), memory (tests) | every module that persists a setting |
 | `launching` | `WineHost`, `SessionHooks`, `LaunchReporter` | Steam for Windows host, Steam hooks, launch steps | `SessionManager` (`use_cases::hooks`) |
 | `streaming` | `StreamProvider` (`start`, `state`, `answer`, `exchange_ice`, `keepalive`, `stop`) | Xbox Cloud Gaming (`Xcloud`) | `xcloud_stream_*` |
@@ -255,7 +255,7 @@ Shared helpers live in `utils/` (`fs`, `http`, `process`, `future`), a module's 
    `Steam`. **Astris** Switch ROMs open via `open -a Astris` when installed; a background watcher
    moves Astris onto Orbit's monitor and fullscreens it. **Native macOS apps** use the `.app`
    process name the same way.
-4. PID stored; `hide_orbit_window` optional during play.
+4. The session stores the PID and, on macOS, the game window target. The launch watcher waits for the target to own a game window before requesting activation. Return to game uses the same target and activation path. Orbit hides after the game is confirmed frontmost. If Home brings Orbit back, pending activation requests are cancelled and the native controller readers resume menu input while Orbit is active.
 5. `process_monitor.rs` watches exit → updates playtime, ends session, `show_orbit_window`.
 
 `delete_game` and `clear_library` reject when `sessions.get_active()` matches.
@@ -372,10 +372,16 @@ and logs. See [CONTAINERS.md](CONTAINERS.md). `commands/runtimes.rs` exposes `wi
 `update_compatibility_settings`, `detect_runtimes`, `register_wine_runtime` and
 `runtime_diagnostics`. `modules/compatibility/adapters/wine/settings.rs` merges SQLite global defaults with
 optional per-game overrides at launch, applies bounded environment/registry
-settings, and rejects unavailable backends. Display values are canonicalized to
-a 1920×1080 virtual desktop with Retina off at load, save and profile resolution;
-legacy per-game values cannot override that boundary. The update command returns
-the reloaded canonical settings rather than the caller's unnormalized object.
+settings, and rejects unavailable backends. The global display fields are normalized
+to 1920×1080, 1600×900, or 1280×720 with Retina off. The launch registry uses the
+same allowlist and legacy per-game display values inherit the global preset.
+The update command returns the canonical settings reloaded from storage. The
+per-game `gameDisplay` override accepts `inherit`, `inGame`, `fit1080p`,
+`fit900p`, and `fit720p`. The launcher resolves monitor geometry, and
+`platform/macos/display_fit.rs` selects a safe Quartz display mode. The session
+owns the temporary configuration and restores it on Home or exit. Without a
+matching mode, Wine emulates fullscreen mode changes. Steam app 730 and
+`cs2.exe` skip virtual desktop changes so the game can select its own mode.
 Managed setup reports a Tauri
 `Channel<SetupProgress>`,
 uses the macOS-only `system.supported` contract, verifies the pinned archive, and

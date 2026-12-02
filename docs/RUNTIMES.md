@@ -195,7 +195,7 @@ reference and licensing preservation only.
 `windows-compatibility-settings-v1`. Until a row is saved, launch uses the
 built-in fresh-install defaults: Automatic graphics (which picks GPTK 4.0
 beta 3 D3DMetal once the Apple package is imported), MSync, Rosetta AVX on,
-MetalFX upscaling on, and a fixed 1920×1080 virtual desktop with Retina off.
+MetalFX upscaling on, and a default 1920×1080 virtual desktop with Retina off.
 Each `WineProfile.compatibility` contains
 only explicit per-game overrides; missing fields inherit the current global
 values at launch rather than copying them. The resolved settings are never
@@ -210,14 +210,17 @@ Implemented launch behavior:
 - Synchronization: Default, ESync (`WINEESYNC`), or MSync (`WINEMSYNC`), mutually
   exclusive; the default is MSync. Wine builds without MSync support downgrade
   it at spawn. Explicit advanced environment values retain highest priority.
-- Display is fixed to 1920×1080 for every launch. Orbit always writes Wine's
-  `HKCU\Software\Wine\Mac Driver\RetinaMode=n`, `Explorer\Desktop=Orbit`, and
-  `Explorer\Desktops\Orbit=1920x1080` values. Legacy global and per-game
-  Automatic, high-resolution and custom-dimension values are normalized when
-  loaded or resolved; they cannot bypass the launch boundary.
+- The global Wine desktop offers 1920×1080 (default), 1600×900, and 1280×720.
+  Launch writes `HKCU\Software\Wine\Mac Driver\RetinaMode=n` and configures
+  Wine Explorer's preset-specific virtual desktop before selecting it, so a
+  running wineserver can use the new size without restarting. Older global Automatic
+  and unsupported sizes fall back to 1080p. Legacy per-game display fields
+  inherit the global preset. Games can opt into Fit monitor, which uses a
+  temporary supported macOS mode based on the launch display, or Choose in game.
+  Fit falls back to Wine fullscreen mode emulation if a matching mode cannot be
+  applied. Counter-Strike 2 always chooses its resolution in-game.
 - Metal HUD (`MTL_HUD_ENABLED`) and Rosetta AVX (`ROSETTA_ADVERTISE_AVX`).
-- Global saves return the canonical fixed-display settings. Display changes apply
-  on new launches, not to an already running session.
+- Global saves return the canonical display preset. Changes apply on the next launch.
 
 Frame rate limit (`D3DM_MAX_FPS`, `DXMT_CONFIG`, `DXVK_FRAME_RATE`), MetalFX upscaling (on by default), and DXMT NVIDIA
 extensions unlock when
@@ -225,12 +228,12 @@ D3DMetal, DXMT, or DXVK is installed. Automatic launch prefers GPTK, then DXMT,
 then DXVK, and Play sanitizes options that do not apply to that engine; with no
 MetalFX-capable engine installed, the upscaling default is dropped at launch
 rather than failing the game. An
-explicit Wine, DXMT, or DXVK choice still wins. Upscale ratio and the separate
-frame-generation / frame-generation VSync switches stay disabled: DXMT has no
-ratio control, and Apple's D3DMetal enables DLSS Frame Generation together with
+explicit Wine, DXMT, or DXVK choice still wins. Upscale ratio stays disabled
+because DXMT has no ratio control. D3DMetal DLSS support sets
 `D3DM_ENABLE_METALFX=1` for games that ship `nvngx_dlssg.dll` (using Metal 4 on
-macOS 27+, configurable via allowlisted `D3DM_MTL4`) with no separate
-frame-generation or VSync override. `validate_launchable` still rejects an
+macOS 27+, configurable via allowlisted `D3DM_MTL4`). The D3DMetal DLSS control
+in global and per-game settings directs players to enable DLSS Frame Generation
+and VSync in the game after relaunch. `validate_launchable` still rejects an
 option whose component or engine is missing. Play sanitizes leftover DXMT
 NVIDIA, MetalFX, and frame-rate flags that do not apply to the resolved engine
 instead of failing on the first overlay step. Advanced per-game environment
@@ -272,9 +275,8 @@ component store, and it skips any folder that holds more than the pointer.
 CrossOver behavior was checked against CodeWeavers' official
 [CrossOver 26 advanced settings documentation](https://support.codeweavers.com/en_US/advanced-settings-in-crossover-mac-26):
 Auto/DXMT/D3DMetal/DXVK/Wine graphics, ESync/MSync, and MetalFX-powered DLSS
-are supported. Orbit intentionally fixes display output to 1080p and does not
-expose CrossOver's High Resolution Mode. CSMT is always on in current CrossOver
-and is not exposed as a fake Orbit toggle.
+are supported. Orbit offers bounded virtual desktop presets with Wine Retina mode
+disabled. Current CrossOver versions keep CSMT on.
 
 The remaining implementation backlog is a real backend contract, not more menu
 items: DXVK/DXMT download and per-prefix DLL injection, Apple GPTK package import
