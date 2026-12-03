@@ -81,6 +81,9 @@ export function useLibraryViewportFade(ref: RefObject<HTMLElement | null>) {
         ? null
         : new ResizeObserver(scheduleViewportFadeFlush)
     observer?.observe(grid)
+    // Collapsing or expanding another section moves this grid without
+    // resizing it, so watch the workspace too or the mask stays stale.
+    if (workspace) observer?.observe(workspace)
     const toolbar = workspace?.querySelector('.library-toolbar')
     if (toolbar) observer?.observe(toolbar)
     if (footer) observer?.observe(footer)
